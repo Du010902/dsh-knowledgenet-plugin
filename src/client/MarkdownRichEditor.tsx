@@ -50,6 +50,7 @@ import { languages as CODE_MIRROR_LANGUAGES } from "@codemirror/language-data";
 import { tags } from "@lezer/highlight";
 
 import { makeTranslator } from "./card-model.ts";
+import { pluginLocaleText } from "./plugin-locale.ts";
 import { tableMinWidth } from "./table-menu.ts";
 import { MAX_IMAGE_BYTES, contentTypeForImage, imageDisplayUrl, isLibraryRelativeImageSrc, withExplicitImageTitles } from "../shared/note-images.ts";
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
@@ -273,9 +274,20 @@ function flashActionFailure(button: HTMLElement, message: string): void {
  *   （显示时再由 `applyImageSources` 换成同源 URL ✓ ⇒ 笔记挪到别的编辑器也读得懂 ✓）。
  */
 async function uploadNoteImage(file: File, target: Record<string, unknown> | undefined): Promise<string> {
-  if (file.size > MAX_IMAGE_BYTES) throw new Error("图片超过 12 MiB，请缩小后再插入");
+  /*
+   * 出错提示走插件词典 ✓（2026-11-30 八语言）：宿主会把 message 原样提示给用户 ✓，
+   * 写死中文的话日文 / 德文界面里会冒出一句中文 ✗；词典缺席时仍回落中文 ✓（行为与旧版一致 ✓）。
+   */
+  const text = (key: string, literal: string): string => {
+    try {
+      return pluginLocaleText(key) ?? literal;
+    } catch {
+      return literal;
+    }
+  };
+  if (file.size > MAX_IMAGE_BYTES) throw new Error(text("imageTooLarge", "图片超过 12 MiB，请缩小后再插入"));
   const mime = file.type || contentTypeForImage("", file.name);
-  if (!mime.startsWith("image/")) throw new Error("请选择图片文件");
+  if (!mime.startsWith("image/")) throw new Error(text("imageNotImage", "请选择图片文件"));
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => { resolve(typeof reader.result === "string" ? reader.result : ""); };

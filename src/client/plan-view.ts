@@ -5,7 +5,31 @@
  * - 未落地的提案要显眼地摆出来；
  * - **默认不会全选**：一份 30 条的提案默认只勾前 `APPLY_DEFAULT_LIMIT` 条，避免"点一下又建一堆"；
  * - 已落地且确实新建过节点的提案，才提供「撤销」。
+ *
+ * 文案（2026-11-30 八语言 ✓）：原来这里是写死的中文 `模板串` ✗ ⇒ 日文 / 德文界面里会冒出中文 ✓。
+ * 现在统一走 {@link planText}：宿主当前语言 → 插件词典 → 中文字面兜底 ✓（单测没有 locale 服务 ⇒ 中文 ✓）。
  */
+import { makeTranslator } from "./card-model.ts";
+
+/** 词典取不到时的**中文字面兜底** ✓（键与 `src/client/index.ts` 的 DICT_ZH 同名 ✓） */
+const LITERAL: Record<string, string> = {
+  planCreateAll: "创建全部 {count} 条",
+  planCreateSelected: "创建选中的 {count} 条",
+  planCreatedPart: "新建 {count} 个",
+  planReusedPart: "复用 {count} 个",
+  planFailedPart: "失败 {count} 条",
+  planNoChange: "没有变化",
+};
+
+/**
+ * 提案面板取词 ✓：`makeTranslator` 的三层兜底（宿主 `t` 缺席 ⇒ 插件词典 ⇒ 中文字面 ✓）。
+ * @param key - 词典键 ✓。
+ * @param values - 占位符（`{count}` ✓）。
+ * @returns 当前语言下的文案 ✓。
+ */
+function planText(key: string, values?: Record<string, string | number>): string {
+  return makeTranslator(undefined, LITERAL)(key, values);
+}
 
 /** 路由返回的提案摘要（与 host `list-plans` 的形状一致） */
 export interface PlanSummary {
@@ -100,11 +124,13 @@ export function mergeSelection(
  */
 export function selectionLabel(selected: number, total: number): string {
   if (selected <= 0) return "";
-  return selected >= total ? `创建全部 ${total} 条` : `创建选中的 ${selected} 条`;
+  return selected >= total
+    ? planText("planCreateAll", { count: total })
+    : planText("planCreateSelected", { count: selected });
 }
 
 /**
- * 落地结果的中文描述。
+ * 落地结果的描述。
  * @param outcome - 路由返回的落地结果。
  * @returns 例如 `新建 2 个 · 复用 1 个`；有失败则追加 `· 失败 1 条`。
  */
@@ -113,10 +139,10 @@ export function describeApply(outcome: ApplyOutcome): string {
   const reused = outcome.reused?.length ?? 0;
   const failed = outcome.failed?.length ?? 0;
   const parts: string[] = [];
-  if (created > 0) parts.push(`新建 ${created} 个`);
-  if (reused > 0) parts.push(`复用 ${reused} 个`);
-  if (parts.length === 0 && failed === 0) parts.push("没有变化");
-  if (failed > 0) parts.push(`失败 ${failed} 条`);
+  if (created > 0) parts.push(planText("planCreatedPart", { count: created }));
+  if (reused > 0) parts.push(planText("planReusedPart", { count: reused }));
+  if (parts.length === 0 && failed === 0) parts.push(planText("planNoChange"));
+  if (failed > 0) parts.push(planText("planFailedPart", { count: failed }));
   return parts.join(" · ");
 }
 

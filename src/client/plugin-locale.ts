@@ -20,15 +20,37 @@
  * （英文界面里满屏中文 ✓，正是用户截图 ✓）。
  * 现在改成：**每次取用时补试一次** ✓，直到注册成功 ✓。
  *
- * 另外把宿主**已声明的语言 id** 也各注册一份 ✓（`en-US` / `zh-CN` 这类 id 也能命中 ✓，
- * 不再只认裸 `"en"` / `"zh"` ✗）。重复注册会抛 ✓ ⇒ **按语言逐个记成功状态** ✓，不整批重来 ✓。
+ * ## 八种语言（用户 2026-11-30 要求 ✓）
+ *
+ * DSH 随安装包发布 **8 种**语言（`scripts/shipped-locales.ts` ✓）：
+ * `zh / en / ja / es / fr / de / ru / pt` ✓ —— 插件必须一样全 ✓。
+ * 所以这里不再写死"中文 / 英文两本字典" ✗：
+ *
+ * - `dicts` 是**语言 id → 词典**的整张表（`src/client/locales/index.ts` 装 ✓），
+ *   按表里的顺序把每一门都注册给宿主 ✓；
+ * - 宿主**已声明的地区标签**（`zh-CN` / `pt-BR` ✓）也各补注册一份 ✓
+ *   —— 用**主标签**那本词典 ✓（`pt-BR` ⇒ `pt` ✓），不再只认裸 `"en"` / `"zh"` ✗；
+ * - 取词回退链固定为**精确 id → 主标签 → `en` → `zh`** ✓，与宿主的"追加语言一律回退英文"一致 ✓
+ *   （`addLanguage({ …, fallback: 'en' })` ✓）；拿不到 `active` 时仍然**不硬猜** ✓。
  *
  * 本文件只有纯逻辑 ✓（不碰 DOM / React ✓）⇒ 可以直接单测 ✓。
  */
-import type { LocaleServiceLike } from "./locale-choice.ts";
+import { readLocaleId, type LocaleServiceLike } from "./locale-choice.ts";
 
 /** 一个可翻译函数 ✓（`bind` 的返回值 ✓） */
 export type PluginTranslate = (key: string) => string;
+
+/** 一门语言的词典 ✓ */
+export type PluginLocaleDict = Record<string, string>;
+
+/**
+ * 插件自带的全部词典 ✓：语言 id → 词典。
+ * 约定：至少含 `zh` 与 `en`（宿主的两门基线语言 ✓）。
+ */
+export interface PluginLocaleDicts extends Record<string, PluginLocaleDict> {
+  zh: PluginLocaleDict;
+  en: PluginLocaleDict;
+}
 
 /** 宿主 locale 服务里我们用到的那几个方法 ✓（其余与本插件无关 ✓） */
 export interface PluginLocaleService extends LocaleServiceLike {
@@ -40,16 +62,19 @@ export interface PluginLocaleService extends LocaleServiceLike {
   getLocale?(): { active?: string; locales?: ReadonlyArray<{ id?: string }> } | undefined;
 }
 
+/** 追加语言回退到的语言（DSH 的语言定义：`fallback: 'en'` ✓） */
+const FALLBACK_LOCALE = "en";
+/** `en` 也缺席时的最后一本（宿主基线语言另一门 ✓） */
+const LAST_RESORT_LOCALE = "zh";
+
 /** 插件登记进来的东西 ✓ */
 interface Registration {
   /** 现读服务（**不缓存** ✓ —— 服务可能比插件晚到 ✓） */
   service: () => PluginLocaleService | undefined;
   /** 命名空间 ✓ */
   ns: string;
-  /** 中文字典 ✓ */
-  zh: Record<string, string>;
-  /** 英文字典 ✓ */
-  en: Record<string, string>;
+  /** 全部词典（语言 id → 词典 ✓） */
+  dicts: PluginLocaleDicts;
   /** 已经成功注册过的 `(ns, locale)` ✓（重复注册会抛 ✓） */
   done: Set<string>;
   /** 绑定好的翻译函数（拿到 `bind` 之后才有 ✓） */
@@ -76,12 +101,11 @@ interface Registration {
 let registration: Registration | null = null;
 
 /**
- * 把插件的中英字典登记进来 ✓（`apply` 里调一次 ✓）。
+ * 把插件的词典表登记进来 ✓（`apply` 里调一次 ✓）。
  *
  * @param service - 现读宿主 locale 服务的函数 ✓（每次调用都重新取 ✓，不缓存 ✓）。
  * @param ns - 命名空间 ✓。
- * @param zh - 中文字典 ✓。
- * @param en - 英文字典 ✓。
+ * @param dicts - 语言 id → 词典 ✓（`zh` / `en` 必须齐 ✓，其余能多全就多全 ✓）。
  * @returns 注销函数 ✓：撤销这次登记（宿主字典 + 模块状态）✓ ——
  *          插件卸载/热重载时必须由 `ctx.effect` 调它，否则下一次 apply 的字典注册会被宿主拒掉 ✓
  *          （宿主同一命名空间只允许注册一次 ✓，见 {@link Registration.disposers} 的说明 ✓）。
@@ -89,10 +113,9 @@ let registration: Registration | null = null;
 export function attachPluginLocale(
   service: () => PluginLocaleService | undefined,
   ns: string,
-  zh: Record<string, string>,
-  en: Record<string, string>,
+  dicts: PluginLocaleDicts,
 ): () => void {
-  const attached: Registration = { service, ns, zh, en, done: new Set(), bound: null, signature: "", disposers: new Map() };
+  const attached: Registration = { service, ns, dicts, done: new Set(), bound: null, signature: "", disposers: new Map() };
   registration = attached;
   return () => {
     if (registration !== attached) return;
@@ -107,29 +130,77 @@ export function attachPluginLocale(
   };
 }
 
-/** 语言 id 是不是中文 ✓（`zh` / `zh-CN` / `ZH-hans` 都算 ✓） */
-function isZhLocale(id: string): boolean {
-  return id.toLowerCase().startsWith("zh");
+/**
+ * 语言 id 的**主标签** ✓（`zh-CN` ⇒ `zh` / `pt-BR` ⇒ `pt` / `ZH-hans` ⇒ `zh` ✓）。
+ * @param id - 语言 / 地区标签 ✓（允许两侧空白与大小写混写 ✓）。
+ * @returns 小写主标签；空输入 ⇒ `""` ✓。
+ */
+export function primaryLocaleId(id: string): string {
+  const trimmed = typeof id === "string" ? id.trim().toLowerCase() : "";
+  if (trimmed === "") return "";
+  const at = trimmed.indexOf("-");
+  return at === -1 ? trimmed : trimmed.slice(0, at);
 }
 
 /**
- * 该注册的 `(ns, locale)` 清单 ✓：先裸 `zh`/`en` ✓，再把宿主已声明的 id 逐个补上 ✓。
+ * 语言 id → **这一门语言自己**的词典 ✓：精确 id → 主标签 ✓；没有就是没有 ✗（`null` ✓）。
+ *
+ * 与 {@link localeDictFor} 的区别：这里**不做** `en` 回退 ✓ ——
+ * 注册时把英文字典挂到一门没翻译的语言下只会让宿主的清单多一条假条目 ✗；
+ * 宿主自己的语言回退链（`fallback: 'en'` ✓）会把 `it` 这类未支持语言落到英文 ✓。
+ *
+ * @param dicts - 插件的词典表 ✓。
+ * @param id - 语言 / 地区标签 ✓。
+ * @returns 该语言自己的词典；没有 ⇒ `null` ✓。
+ */
+function ownLocaleDict(dicts: PluginLocaleDicts, id: string): PluginLocaleDict | null {
+  const value = typeof id === "string" ? id.trim().toLowerCase() : "";
+  if (value !== "" && dicts[value] !== undefined) return dicts[value];
+  const primary = primaryLocaleId(value);
+  return primary !== "" && dicts[primary] !== undefined ? dicts[primary] : null;
+}
+
+/**
+ * 取值时用的语言 id → 词典 ✓：**精确 id → 主标签 → `en` → `zh`** ✓。
+ *
+ * @param dicts - 插件的词典表 ✓。
+ * @param id - 语言 / 地区标签 ✓。
+ * @returns 命中的词典；`dicts` 连 `en` / `zh` 都没有 ⇒ `null` ✓。
+ */
+export function localeDictFor(
+  dicts: PluginLocaleDicts,
+  id: string,
+): PluginLocaleDict | null {
+  return ownLocaleDict(dicts, id) ?? dicts[FALLBACK_LOCALE] ?? dicts[LAST_RESORT_LOCALE] ?? null;
+}
+
+/**
+ * 该注册的 `(ns, locale)` 清单 ✓：先按词典表把**每一门都注册一遍** ✓，
+ * 再把宿主已声明的 id 逐个补上 ✓（`zh-CN` / `pt-BR` 这类地区标签用主标签那本 ✓）。
+ *
+ * 没翻译的语言（宿主声明了、插件词典里没有）**不注册** ✓ —— 宿主自己的回退链会把它落到英文 ✓。
  *
  * @param declared - 宿主快照里的语言 id ✓。
- * @returns 去重后的 `[locale, dict]` 列表 ✓。
+ * @param dicts - 插件的词典表 ✓。
+ * @returns 去重后的 `[locale, dict]` 列表 ✓（顺序稳定：先插件表里的顺序 ✓，再声明顺序 ✓）。
  */
 export function localeRegistrations(
   declared: readonly string[],
-  zh: Record<string, string>,
-  en: Record<string, string>,
-): Array<[string, Record<string, string>]> {
-  const out: Array<[string, Record<string, string>]> = [["zh", zh], ["en", en]];
-  const seen = new Set(out.map(([locale]) => locale));
+  dicts: PluginLocaleDicts,
+): Array<[string, PluginLocaleDict]> {
+  const out: Array<[string, PluginLocaleDict]> = [];
+  const seen = new Set<string>();
+  const push = (locale: string, dict: PluginLocaleDict): void => {
+    if (locale === "" || seen.has(locale)) return;
+    seen.add(locale);
+    out.push([locale, dict]);
+  };
+  for (const [locale, dict] of Object.entries(dicts)) push(locale, dict);
   for (const id of declared) {
     const locale = typeof id === "string" ? id.trim() : "";
-    if (locale === "" || seen.has(locale)) continue;
-    seen.add(locale);
-    out.push([locale, isZhLocale(locale) ? zh : en]);
+    if (locale === "") continue;
+    const dict = ownLocaleDict(dicts, locale);
+    if (dict !== null) push(locale, dict);
   }
   return out;
 }
@@ -158,7 +229,7 @@ export function pluginTranslate(): PluginTranslate | null {
   const signature = declared.join("|");
   if (current.bound !== null && signature === current.signature) return current.bound;
   current.signature = signature;
-  for (const [locale, dict] of localeRegistrations(declared, current.zh, current.en)) {
+  for (const [locale, dict] of localeRegistrations(declared, current.dicts)) {
     if (current.done.has(locale)) continue;
     try {
       const dispose = service.register(current.ns, locale, dict);
@@ -179,6 +250,17 @@ export function pluginTranslate(): PluginTranslate | null {
 }
 
 /**
+ * 宿主当前语言 id ✓（`zh` / `zh-CN` / `ja` …）。
+ * @returns 去掉两侧空白后的 id；拿不到 ⇒ `null` ✓（调用方**不硬猜** ✓）。
+ */
+export function pluginLocaleId(): string | null {
+  const current = registration;
+  if (current === null) return null;
+  /* 判据统一走 `locale-choice.ts`（只认快照的 `active` 字段 ✓，见那里的说明 ✓） */
+  return readLocaleId(current.service()) ?? null;
+}
+
+/**
  * 取一条插件文案：**宿主 `t` → 插件自己的词典（按宿主当前语言选）→ `null`** ✓。
  *
  * 为什么还要"插件自己的词典"这一层（用户实测 2026-11 ✗）：
@@ -186,14 +268,15 @@ export function pluginTranslate(): PluginTranslate | null {
  * 插件升级/热重载后，旧实例注册的字典仍然占着命名空间 ✓，宿主对重复注册**直接抛** ✓
  * ⇒ 这一版新增的键（学习疑问是随问题功能一起加的新键 ✓）永远进不了宿主字典 ✓。
  * 此时 `makeTranslator` 的两层（宿主 `t`、`pluginTranslate`）**都**走宿主字典 ⇒ 一起失败 ✓
- * ⇒ 回落到中文字面 ✓。所以这里在宿主字典取不到时，直接用**本模块自带的最新字典** ✓
+ * ⇒ 回落到中文字面 ✓。所以这里在宿主字典取不到时，直接用**本模块自带的最新词典** ✓
  * （它一定跟这一版代码同源 ✓）。
  *
- * 顺序保持"宿主优先" ✓：宿主的 `common` 命名空间里有一些通用词是插件没有的 ✓；
- * 而且宿主字典正常时与插件字典内容一致 ✓，谁先都一样 ✓。
+ * 八语言（2026-11-30 ✓）：选词典走 {@link localeDictFor} ✓
+ * （精确 id → 主标签 → `en` ✓）；某门外语缺这个键时**回落到英文** ✓，
+ * 不会掉到中文字面 ✗（那样日文界面里会冒出一句中文 ✓）。
  *
  * @param key - 词典键 ✓。
- * @returns 文案；宿主与插件字典都没有（或语言未知）⇒ `null` ✓（调用方再回落到字面文案 ✓）。
+ * @returns 文案；宿主与插件词典都没有（或**拿不到当前语言**）⇒ `null` ✓（调用方再回落到字面文案 ✓）。
  */
 export function pluginLocaleText(key: string): string | null {
   const current = registration;
@@ -207,31 +290,13 @@ export function pluginLocaleText(key: string): string | null {
       /* 宿主的绑定函数抛错 ⇒ 继续用自家词典 ✓ */
     }
   }
-  const zh = pluginIsZh();
-  if (zh === undefined) return null;
-  const text = (zh ? current.zh : current.en)[key];
+  const active = pluginLocaleId();
+  /* 拿不到 active 时**不猜**语言 ✓（调用方还有中文字面兜底 ✓） */
+  if (active === null) return null;
+  const dict = localeDictFor(current.dicts, active);
+  if (dict === null) return null;
+  const text = dict[key];
   return typeof text === "string" && text !== "" ? text : null;
-}
-
-/**
- * 现在是不是中文界面 ✓（读宿主快照的 `active` ✓）。
- *
- * 给"必须在注册时就定下来"的文案用 ✓（标签定义里的芯片名 / 引导卡标题 ✓ ——
- * 它们只在注册那一刻算一次 ✗，所以之前用 `document.documentElement.lang` 猜 ✗
- * ⇒ 英文界面里显示中文 ✓，用户实测 ✓）。
- *
- * @returns `true` / `false`；拿不到 ⇒ `undefined` ✓（调用方自己兜底 ✓）。
- */
-export function pluginIsZh(): boolean | undefined {
-  const current = registration;
-  if (current === null) return undefined;
-  try {
-    const active = current.service()?.getLocale?.()?.active;
-    if (typeof active !== "string" || active.trim() === "") return undefined;
-    return active.trim().toLowerCase().startsWith("zh");
-  } catch {
-    return undefined;
-  }
 }
 
 /** 只给测试用：清掉登记状态 ✓ */

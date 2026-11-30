@@ -45,6 +45,12 @@ describe("效应依赖卫生（防自激重渲染循环）", () => {
       if (!src.includes("makeTranslator(")) continue;
       // 定义它的文件本身不算（`export function makeTranslator(...)`）
       if (/export\s+function\s+makeTranslator\s*\(/.test(src)) continue;
+      /*
+       * **只对 React 组件生效** ✓：这条守门针对的是"翻译函数进了 hook 依赖 ⇒ 每次渲染都变 ⇒ 自激循环"✗。
+       * 非 React 模块（`index.ts` 的划词文案生成函数、`plan-view.ts` 的纯函数 ✓）不持有 hook，
+       * 每次调用现建一个翻译函数只是几十字节的闭包 ✓（而且正好是"取词时现读语言"想要的 ✓）。
+       */
+      if (!/from "react"/.test(src)) continue;
       // 允许的唯一形态：useMemo(() => makeTranslator(...), [...])
       if (!/useMemo\(\s*\(\)\s*=>\s*makeTranslator\(/.test(src)) offenders.push(name);
     }

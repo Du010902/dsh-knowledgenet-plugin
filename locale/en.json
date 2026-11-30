@@ -1,4 +1,6 @@
 {
-  "title": "KnowledgeNet",
-  "description": "Learn a local knowledge library — nodes and prerequisites — inside a session"
+  "meta": {
+    "title": "KnowledgeNet",
+    "description": "Explore a local KnowledgeNet library inside DSH: knowledge graph and space views, node notes, prerequisites, and learning questions."
+  }
 }

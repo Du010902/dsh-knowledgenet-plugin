@@ -14,9 +14,9 @@ import { attachConversationServices, type ConversationServices } from "./node-co
 import { registerChatSelectionBar, type ChatSelectionCopy } from "./badges.ts";
 import { NodeCard } from "./NodeCard.tsx";
 import { PrereqCard } from "./PrereqCard.tsx";
-import { readZh, type LocaleServiceLike } from "./locale-choice.ts";
-import { attachPluginLocale, pluginTranslate, type PluginLocaleService } from "./plugin-locale.ts";
-import { prefersEnglish } from "./tab-definition.ts";
+import { makeTranslator } from "./card-model.ts";
+import { ADDITIONAL_LOCALE_DICTS } from "./locales/index.ts";
+import { attachPluginLocale, pluginTranslate, type PluginLocaleDicts, type PluginLocaleService } from "./plugin-locale.ts";
 import { registerGraphTab } from "./tab.ts";
 import { QuestionDocumentAction } from "./QuestionCapture.tsx";
 import { QUESTION_EN, QUESTION_ZH } from "./node-questions-client.ts";
@@ -341,6 +341,47 @@ const DICT_ZH: Record<string, string> = {
   cycle: "会造成循环依赖，已拒绝",
   emptyStack: "学习栈是空的",
   routeNotReady: "面板数据路由未就绪：宿主半需要重启 DSH 才会注册它（刷新页面只更新客户端半）。",
+  /*
+   * **划词浮条 / 标签卡片 / 提案面板 / 编辑器提示的补充文案**（2026-11-30 八语言支持 ✓）。
+   * 能复用现有键的都复用 ✓（`addPrereq` / `multiLabel` / `chipsCount` / `candidatesTitle` …），
+   * 这里只列**原来只在中英两处 `zh ? … : …` 里写过**的那些 ✓。
+   * 约定：带数量的键一律写成**任何数量都念得通**的说法 ✓（`{count} 个` / `{count} total` ✓），
+   * 免得给德语 / 俄语那种复数变化再引入一套复数引擎 ✗。
+   */
+  selMulti: "多选",
+  selSelected: "已选 {count} 段",
+  selDone: "完成",
+  selRecommended: "推荐",
+  selSearchHint: "搜索知识点…",
+  selSearching: "搜索中…",
+  selConfirm: "确认添加",
+  selAdded: "已添加",
+  selFailed: "添加失败",
+  selSearchLabel: "搜索知识点",
+  /* 右侧栏标签页在「开始」页入口卡片上的说明（芯片短名走 `tabShort` ✓、全名走 `panel` ✓） */
+  panelDescription: "在右侧栏里看知识库的知识地图与空间视图",
+  /* 提案面板的勾选 / 落地结果摘要（`plan-view.ts` 现读词典 ✓） */
+  planCreateAll: "创建全部 {count} 条",
+  planCreateSelected: "创建选中的 {count} 条",
+  planCreatedPart: "新建 {count} 个",
+  planReusedPart: "复用 {count} 个",
+  planFailedPart: "失败 {count} 条",
+  planNoChange: "没有变化",
+  planApplyFailed: "落地失败",
+  planUndoFailed: "撤销失败",
+  planItemCount: "{count} 条",
+  /* 正文编辑器提示里"哪些语法保不住"的逐条原因（`node-document-state.ts` 现读词典 ✓） */
+  unsupportedLatexFence: "LaTeX 围栏代码（会被渲染成公式）",
+  unsupportedRawHtml: "原始 HTML 标签",
+  unsupportedDirective: "自定义指令（:::）",
+  unsupportedTemplate: "模板 / MDX 语法",
+  unsupportedFootnoteDef: "脚注定义",
+  unsupportedFootnoteRef: "脚注引用",
+  unsupportedRefLink: "引用式链接定义",
+  unsupportedLatexMacro: "LaTeX 宏定义",
+  /* 插入图片出错时宿主会原样提示这两句 ✓ */
+  imageTooLarge: "图片超过 12 MiB，请缩小后再插入",
+  imageNotImage: "请选择图片文件",
 };
 
 const DICT_EN: Record<string, string> = {
@@ -634,6 +675,51 @@ const DICT_EN: Record<string, string> = {
   cycle: "Rejected: this would create a dependency cycle",
   emptyStack: "The learning stack is empty",
   routeNotReady: "The panel data route is not ready: the Host half only registers it after DSH restarts (a page refresh updates the Client half only).",
+  /* 与 DICT_ZH 末尾那组同键（八语言支持）；数量的说法对任何 count 都成立 ✓ */
+  selMulti: "Multi-select",
+  selSelected: "{count} selected",
+  selDone: "Done",
+  selRecommended: "Recommended",
+  selSearchHint: "Search nodes…",
+  selSearching: "Searching…",
+  selConfirm: "Confirm",
+  selAdded: "Added",
+  selFailed: "Add failed",
+  selSearchLabel: "Search nodes",
+  panelDescription: "Map and space views of the knowledge library, docked beside the conversation",
+  planCreateAll: "Create all {count}",
+  planCreateSelected: "Create {count} selected",
+  planCreatedPart: "Created {count}",
+  planReusedPart: "Reused {count}",
+  planFailedPart: "Failed {count}",
+  planNoChange: "No changes",
+  planApplyFailed: "Apply failed",
+  planUndoFailed: "Undo failed",
+  planItemCount: "{count} total",
+  unsupportedLatexFence: "LaTeX fenced code (rendered as a formula)",
+  unsupportedRawHtml: "Raw HTML tags",
+  unsupportedDirective: "Custom directive (:::)",
+  unsupportedTemplate: "Template / MDX syntax",
+  unsupportedFootnoteDef: "Footnote definition",
+  unsupportedFootnoteRef: "Footnote reference",
+  unsupportedRefLink: "Reference-style link definition",
+  unsupportedLatexMacro: "LaTeX macro definition",
+  imageTooLarge: "The image is larger than 12 MiB — shrink it before inserting",
+  imageNotImage: "Choose an image file",
+};
+
+/**
+ * 插件的**全部词典** ✓：宿主基线 `zh` / `en`（与组件字面兜底同源 ✓）
+ * + DSH 另外 6 门追加语言（`src/client/locales/*.ts` ✓）。
+ *
+ * 顺序 = 注册顺序 ✓：`zh` / `en` 先，再 `ja / es / fr / de / ru / pt` ✓
+ * （与 DSH `SHIPPED_LOCALE_IDS` 一致 ✓）。用户 2026-11-30 要求：
+ * **本软件支持多少种语言，插件就支持多少种** ✓ —— DSH 这一版是 8 种 ✓。
+ */
+const LOCALE_DICTS: PluginLocaleDicts = {
+  zh: DICT_ZH,
+  en: DICT_EN,
+  ...ADDITIONAL_LOCALE_DICTS,
 };
 
 interface MinimalClientContext {
@@ -654,6 +740,9 @@ interface MinimalClientContext {
  * 现在 `attachPluginLocale` 只登记"现读服务的函数"✓，**每次取用都会补试注册** ✓，
  * 而且会按宿主已声明的语言 id（`en-US` / `zh-CN` ✓）各注册一份 ✓。
  *
+ * **八种语言**（2026-11-30 ✓）：传的是整张 {@link LOCALE_DICTS}（8 本 ✓）——
+ * 不再只有中英两本 ✗；宿主 `pt-BR` 这类地区标签按主标签那本注册 ✓（见 `plugin-locale.ts` ✓）。
+ *
  * **注销必须挂到 `ctx.effect` 上** ✓（2026-11，用户实测"学习疑问按钮无法切换语言"✗）：
  * 宿主对同一命名空间**重复注册会抛** ✓ —— 插件热重载/升级后旧实例注册的字典还占着命名空间 ✓，
  * 新实例的注册全被拒 ⇒ **这一版新增的键在宿主字典里永远没有** ⇒ 那些新文案回落到中文字面 ✓
@@ -663,8 +752,7 @@ function registerLocale(ctx: MinimalClientContext): string | undefined {
   const dispose = attachPluginLocale(
     () => (ctx.get?.("locale") ?? undefined) as PluginLocaleService | undefined,
     NS,
-    DICT_ZH,
-    DICT_EN,
+    LOCALE_DICTS,
   );
   /* 插件卸载/热重载时把宿主字典撤掉，下一次 apply 才能注册这一版的完整字典 ✓ */
   if (ctx.effect) ctx.effect(() => dispose, "knowledgenet: locale dictionaries");
@@ -715,90 +803,57 @@ export function apply(ctx: MinimalClientContext): void {  const ns = registerLoc
 
   // 左侧栏：「工作区」表头上加一个「添加知识库」按钮（表头没有插槽，故注入一个真实按钮）
   /**
-   * 现读宿主 locale 服务。
+   * 划词浮窗的文案：**按次生成**（注册处每次渲染调一次）✓ —— 语言跟随宿主设置 ✓，
+   * 而且**八种语言都有** ✓（用户 2026-11-30 要求：本软件不止中英两种语言 ✓）。
    *
-   * 语言判据走它，**不靠 `document.documentElement.lang` 猜** —— 实测那个值在插件 apply 时可能还是 `en`，
-   * 于是中文界面里弹窗变成英文（用户反馈过 ✗）。
+   * 取词统一走 `makeTranslator(undefined, DICT_ZH)` 的三层兜底 ✓：
+   * 宿主 `t` 没有时就查插件自带词典（按宿主当前语言选 ✓）⇒ 再不行才中文字面 ✓；
+   * 词典键能复用现有键的都复用 ✓（`addPrereq` / `multiLabel` / `chipsCount` / `statusSelected` …），
+   * 只有原来写死在中英三元表达式里的那几条才新增 `sel*` 键 ✓。
    *
-   * 字段名提醒：宿主 `LocaleSnapshot` 上是 **`active`**；我先前写的 `.id` 不存在 ⇒ 判定永远失败
-   * （细节与兜底约定见 `locale-choice.ts`）。用 Inspect 的 client `Service` 契约可直接核对：
-   * `getLocale(): LocaleSnapshot`，而 `LocaleSnapshot = { active, locales, revision }` ✓。
-   *
-   * **刻意不缓存服务**：本插件可能先于 locale 插件 apply（`inject: ["slots"]` 只保证槽位就绪），
-   * 那时 `ctx.get("locale")` 还是 undefined；缓存下来就永远拿不到 ⇒ 一直走兜底 ✗。
-   * `ctx.get(...)` 只是一次属性查找，按需调用完全够便宜 ✓。
-   */
-  const localeServiceNow = (): LocaleServiceLike | undefined => {
-    try {
-      return (ctx.get?.("locale") ?? undefined) as LocaleServiceLike | undefined;
-    } catch {
-      return undefined;
-    }
-  };
-
-  /**
-   * 当前语言是否中文 —— **每次要用的时候现算** ✓。
-   *
-   * 为什么不是一个常量：宿主在设置里切换语言时，槽位出口会整体重渲染（`useLocaleRevision`），
-   * 只要这里现读快照，弹窗文案就会**立刻跟着变** ✓；注册时钉死一份的老写法要刷新页面才生效 ✗。
-   * 宿主服务拿不到（老版本/组合里没有 locale 插件）时才回落到 `prefersEnglish()` 那个猜测。
-   */
-  const zhNow = (): boolean => readZh(localeServiceNow()) ?? !prefersEnglish();
-
-  /**
-   * 划词浮窗的文案：**按次生成**（注册处每次渲染调一次）⇒ 语言跟随宿主设置 ✓。
-   * @returns 这一版语言下的文案表。
+   * ⚠️ 别在这里写 `zh ? … : …` ✗：那样加一门语言就要改一遍代码 ✓（上一版就是这样只剩中英 ✓）。
    */
   const selectionCopy = (): ChatSelectionCopy => {
-    const zh = zhNow();
+    const tr = makeTranslator(undefined, DICT_ZH);
     return {
-    addPrereq: zh ? "添加为前置…" : "Add as prerequisite…",
-    multi: zh ? "多选" : "Multi-select",
-    selected: (count: number) => (zh ? `已选 ${count} 段` : `${count} selected`),
-    done: zh ? "完成" : "Done",
-    cancel: zh ? "取消" : "Cancel",
-    /*
-     * 用户要求（2026-09）：弹窗**不再显示标题**，说明行改成一句话、并挪到标签框下面；
-     * 底下也不再提供"手动输入新标签"的输入框（知识点只能来自对话划词）。
-     * 被废弃的三项先不删（宿主仍在传），只把还渲染的两项改成新文案 ✓。
-     */
-    multiTitle: zh ? "收集知识点" : "Collect nodes",
-    multiSubtitle: zh ? "继续在对话中划词会自动追加" : "Keep selecting text in the chat to append",
-    multiLabel: zh ? "被添加的知识点" : "Nodes to add",
-    multiHint: zh ? "点击标签可修改名称" : "Click a tag to rename it",
-    multiPlaceholder: zh ? "输入后按 Enter 添加，或粘贴多行" : "Type and press Enter, or paste multiple lines",
-    multiDetails: zh ? "继续在对话中划词会自动追加" : "Keep selecting text in the chat to append",
-    multiCount: (count: number) => (zh ? `${count} 个知识点` : `${count} node${count === 1 ? "" : "s"}`),
-    addStandalone: zh ? "创建独立节点" : "Create standalone",
-    /* 合并成一层之后弹窗里的两个互斥选项（radio）：建独立节点 ↔ 加为别人的前置 ✓ */
-    multiAsPrereq: zh ? "添加为另一个知识点的前置" : "Add as a prerequisite of another node",
-    pickTitle: zh ? "被添加的知识点" : "Nodes to add",
-    pickHint: zh
-      ? "将这些知识点添加为另一个知识点的前置"
-      : "Add these nodes as prerequisites of another node",
-    recommended: zh ? "推荐" : "Recommended",
-    searchHint: zh ? "搜索知识点…" : "Search nodes…",
-    searching: zh ? "搜索中…" : "Searching…",
-    noResult: zh ? "没有找到相关知识点" : "No matching node",
-    titleLabel: zh ? "前置知识点的名称" : "Prerequisite title",
-    confirm: zh ? "确认添加" : "Confirm",
-    targetSection: zh ? "添加为谁的前置" : "Add as a prerequisite of",
-    searchLabel: zh ? "搜索知识点" : "Search nodes",
-    searchPlaceholder: zh ? "输入名称搜索" : "Type a name to search",
-    resultsLabel: zh ? "搜索结果" : "Search results",
-    selectMark: zh ? "选择" : "Select",
-    statusPick: zh ? "请选择要添加到的知识点" : "Pick the node to add to",
-    statusSelected: (title: string) => (zh ? `添加为「${title}」的前置` : `Add as a prerequisite of “${title}”`),
-    added: zh ? "已添加" : "Added",
-    failed: zh ? "添加失败" : "Add failed",
-    reuse: zh ? "复用" : "Reuse",
-    createAnyway: zh ? "仍然新建" : "Create anyway",
-    candidatesTitle: zh ? "已经有相近的知识点" : "Similar node exists",
-    candidatesMessage: zh ? "库里已有相近节点，建议复用而不是新建" : "A similar node exists; reuse it instead of creating a duplicate",
-    loadingNodes: zh ? "正在读取当前知识库…" : "Reading the current library…",
-    noRecommend: zh
-      ? "这个库里暂时没有可推荐的最近节点，直接搜索吧"
-      : "No recent nodes in this library yet — search instead",
+      addPrereq: tr("addPrereq"),
+      multi: tr("selMulti"),
+      selected: (count: number) => tr("selSelected", { count }),
+      done: tr("selDone"),
+      cancel: tr("cancel"),
+      multiLabel: tr("multiLabel"),
+      multiDetails: tr("multiDetails"),
+      multiCount: (count: number) => tr("chipsCount", { count }),
+      addStandalone: tr("addStandalone"),
+      /* 合并成一层之后弹窗里的两个互斥选项（radio）：建独立节点 ↔ 加为别人的前置 ✓ */
+      multiAsPrereq: tr("multiAsPrereq"),
+      recommended: tr("selRecommended"),
+      searchHint: tr("selSearchHint"),
+      searching: tr("selSearching"),
+      noResult: tr("noResult"),
+      confirm: tr("selConfirm"),
+      targetSection: tr("targetSection"),
+      searchLabel: tr("selSearchLabel"),
+      searchPlaceholder: tr("chatSearchPlaceholder"),
+      resultsLabel: tr("resultsLabel"),
+      selectMark: tr("selectMark"),
+      statusPick: tr("statusPick"),
+      statusSelected: (title: string) => tr("statusSelected", { title }),
+      added: tr("selAdded"),
+      failed: tr("selFailed"),
+      reuse: tr("reuse"),
+      createAnyway: tr("createAnyway"),
+      candidatesTitle: tr("candidatesTitle"),
+      candidatesMessage: tr("candidatesMessage"),
+      loadingNodes: tr("loadingNodes"),
+      noRecommend: tr("noRecommend"),
+      /* 可选、只有"建独立节点 / 建知识库"那条旧路径会读 ✓（给的也是词典里的同一套 ✓） */
+      addNode: tr("addNode"),
+      nothingSelected: tr("nothingSelected"),
+      noWorkspace: tr("noWorkspace"),
+      createLibraryFailed: tr("createLibraryFailed"),
+      createNodeFailed: tr("createNodeFailed"),
+      createNodeDone: tr("createNodeDone"),
     };
   };
 

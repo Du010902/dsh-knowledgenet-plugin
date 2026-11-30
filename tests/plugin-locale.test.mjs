@@ -7,9 +7,12 @@
  * ② 旧 `registerLocale` **一次失败就放弃** ✗ —— 插件可能先于 locale 服务 apply ✓
  *    ⇒ 字典永远没注册上 ✓ ⇒ 全插件回落到中文字面文案 ✓。
  *
- * 这里钉住修复后的三层取词与注册时机 ✓：
- * ① 宿主 `t` ✓ → ② **插件自己 `bind` 出来的翻译函数** ✓ → ③ 组件内字面文案 ✓；
- * 注册**每次取用都补试** ✓，并按宿主已声明的语言 id（`en-US` / `zh-CN` ✓）各注册一份 ✓。
+ * 八语言（用户 2026-11-30："本软件并不是仅支持中文和英文"✓）：
+ * 插件不再只有中英两本字典 ✗ ⇒ 这里钉住"**整张词典表**按语言逐个注册 + 回退链" ✓；
+ * 8 门语言的键集 / 占位符 / 元数据由 `tests/locales.test.mjs` 守 ✓。
+ *
+ * 钉住的东西：**三层取词**（宿主 `t` → 插件绑定 → 字面文案 ✓）、**每次取用都补试注册** ✓、
+ * **地区标签用主标签那本词典** ✓、**每次语言逐个记成功状态** ✓、**卸载时撤掉宿主字典** ✓。
  */
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
@@ -21,7 +24,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 import {
   attachPluginLocale,
+  localeDictFor,
   localeRegistrations,
+  pluginLocaleId,
   pluginLocaleText,
   pluginTranslate,
   resetPluginLocaleForTests,
@@ -30,6 +35,7 @@ import { makeTranslator } from "../src/client/card-model.ts";
 
 const ZH = { tabShort: "图谱", hello: "你好 {name}" };
 const EN = { tabShort: "Graph", hello: "Hello {name}" };
+const JA = { tabShort: "グラフ", hello: "こんにちは {name}" };
 
 /** 假的宿主 locale 服务 ✓（只实现契约里用到的那几个方法 ✓） */
 function fakeService(options = {}) {
@@ -53,7 +59,7 @@ describe("插件语言跟随系统 ✓", () => {
     resetPluginLocaleForTests();
     let available = false;
     const { service, dicts } = fakeService({ active: "en", declared: ["zh", "en"] });
-    attachPluginLocale(() => (available ? service : undefined), "kn", ZH, EN);
+    attachPluginLocale(() => (available ? service : undefined), "kn", { zh: ZH, en: EN });
     assert.equal(pluginTranslate(), null, "服务还没到 ⇒ 拿不到翻译函数（调用方回落到字面文案 ✓）");
     available = true;
     const translate = pluginTranslate();
@@ -62,19 +68,31 @@ describe("插件语言跟随系统 ✓", () => {
     assert.ok(dicts.has("kn::en") && dicts.has("kn::zh"), "中英两份都要注册 ✓");
   });
 
-  it("宿主声明的语言 id 也要各注册一份 ✓（`en-US` / `zh-CN` 不能漏 ✗）", () => {
-    const list = localeRegistrations(["en-US", "zh-CN", "en", "zh"], ZH, EN);
-    assert.deepEqual(list.map(([locale]) => locale), ["zh", "en", "en-US", "zh-CN"], "去重 + 顺序稳定 ✓");
-    const enUs = list.find(([locale]) => locale === "en-US");
-    const zhCn = list.find(([locale]) => locale === "zh-CN");
-    assert.equal(enUs?.[1], EN, "`en-US` 用英文字典 ✓");
-    assert.equal(zhCn?.[1], ZH, "`zh-CN` 用中文字典 ✓");
+  it("**整张词典表**都注册：八门语言一本不落 ✓（不再只有中英 ✗）", () => {
+    resetPluginLocaleForTests();
+    const { service, dicts } = fakeService({ active: "ja", declared: ["zh", "en", "ja", "es", "fr", "de", "ru", "pt"] });
+    attachPluginLocale(() => service, "kn", { zh: ZH, en: EN, ja: JA, de: { tabShort: "Diagramm" }, es: { tabShort: "Grafo" } });
+    const translate = pluginTranslate();
+    assert.notEqual(translate, null);
+    assert.equal(translate("tabShort"), "グラフ", "日文环境 ⇒ 日文 ✓");
+    assert.ok(dicts.has("kn::ja") && dicts.has("kn::de") && dicts.has("kn::es"), "词典表里的每门都注册 ✓");
+    assert.equal(dicts.has("kn::fr"), false, "没提供的语言不凭空注册 ✓");
+    resetPluginLocaleForTests();
+  });
+
+  it("宿主声明的语言 id 也要各注册一份 ✓（`en-US` / `zh-CN` / `pt-BR` 不能漏 ✗）", () => {
+    const list = localeRegistrations(["en-US", "zh-CN", "pt-BR", "en", "zh"], { zh: ZH, en: EN, pt: { tabShort: "Grafo" } });
+    assert.deepEqual(list.map(([locale]) => locale), ["zh", "en", "pt", "en-US", "zh-CN", "pt-BR"], "自带语言 + 去重后的声明 id，顺序稳定 ✓");
+    const byId = new Map(list);
+    assert.equal(byId.get("en-US"), EN, "`en-US` 用英文字典 ✓");
+    assert.equal(byId.get("zh-CN"), ZH, "`zh-CN` 用中文字典 ✓");
+    assert.equal(byId.get("pt-BR"), byId.get("pt"), "`pt-BR` 用**主标签**那本葡萄牙语词典 ✓（不再一律退英文 ✗）");
   });
 
   it("`en-US` 这种活动语言也能翻出英文 ✓（这是用户截图那一刻的情形 ✓）", () => {
     resetPluginLocaleForTests();
     const { service } = fakeService({ active: "en-US", declared: ["zh-CN", "en-US"] });
-    attachPluginLocale(() => service, "kn", ZH, EN);
+    attachPluginLocale(() => service, "kn", { zh: ZH, en: EN });
     const translate = pluginTranslate();
     assert.notEqual(translate, null);
     assert.equal(translate("tabShort"), "Graph", "活动语言是 `en-US` ⇒ 必须命中英文字典 ✓");
@@ -84,12 +102,26 @@ describe("插件语言跟随系统 ✓", () => {
   it("重复注册会抛 ⇒ **逐个语言记成功状态** ✓，不整批重来 ✓", () => {
     resetPluginLocaleForTests();
     const { service, dicts } = fakeService({ active: "en", declared: ["zh", "en"] });
-    attachPluginLocale(() => service, "kn", ZH, EN);
+    attachPluginLocale(() => service, "kn", { zh: ZH, en: EN });
     pluginTranslate();
     const before = dicts.size;
     pluginTranslate(); /* 再取一次：不许重复注册（会抛）✓，也不许把已注册的清掉 ✓ */
     assert.equal(dicts.size, before, "第二次取用不该再注册 ✓");
     assert.equal(pluginTranslate()("tabShort"), "Graph", "翻译函数仍然可用 ✓");
+    resetPluginLocaleForTests();
+  });
+
+  it("**回退链**：精确 id → 主标签 → en ✓（某门外语缺词也不会掉到中文字面 ✗）", () => {
+    const dicts = { zh: ZH, en: EN, ja: JA };
+    assert.equal(localeDictFor(dicts, "ja"), JA, "精确命中 ✓");
+    assert.equal(localeDictFor(dicts, "ja-JP"), JA, "地区标签走主标签 ✓");
+    assert.equal(localeDictFor(dicts, "ko"), EN, "没提供的语言回退英文 ✓");
+    assert.equal(localeDictFor({ zh: ZH, en: EN }, ""), EN, "空 id 也只回退英文 ✓");
+    resetPluginLocaleForTests();
+    const { service } = fakeService({ active: "ja" });
+    /* 只提供中英两本 ⇒ 日文界面取到英文，而不是中文 ✓ */
+    attachPluginLocale(() => service, "kn", { zh: ZH, en: EN });
+    assert.equal(pluginLocaleText("tabShort"), "Graph", "日语没字典 ⇒ 回退英文 ✓");
     resetPluginLocaleForTests();
   });
 
@@ -100,7 +132,7 @@ describe("插件语言跟随系统 ✓", () => {
     assert.equal(host("hello", { name: "杜" }), "宿主你好 杜", "宿主优先 ✓");
     /* ② 宿主解析不出来（返回键名 ✓）⇒ 走**插件自己绑定的**那层 ✓ */
     const { service } = fakeService({ active: "en", declared: ["zh", "en"] });
-    attachPluginLocale(() => service, "kn", ZH, EN);
+    attachPluginLocale(() => service, "kn", { zh: ZH, en: EN });
     const viaPlugin = makeTranslator((key) => key, ZH);
     assert.equal(viaPlugin("tabShort"), "Graph", "宿主解析不出 ⇒ 插件绑定接手 ✓（英文 ✓）");
     /* ③ 两套都没有 ⇒ 字面文案 ✓（界面不会空 ✓），并且仍然做占位符替换 ✓ */
@@ -114,23 +146,14 @@ describe("插件语言跟随系统 ✓", () => {
   it("没有登记（宿主连 locale 服务都没有 ✓）⇒ 一律安全返回 ✓", () => {
     resetPluginLocaleForTests();
     assert.equal(pluginTranslate(), null, "没 attach ⇒ null ✓");
-    attachPluginLocale(() => undefined, "kn", ZH, EN);
+    attachPluginLocale(() => undefined, "kn", { zh: ZH, en: EN });
     assert.equal(pluginTranslate(), null, "服务取不到 ⇒ null ✓");
-    attachPluginLocale(() => ({ register: () => { throw new Error("拒绝注册"); } }), "kn", ZH, EN);
+    attachPluginLocale(() => ({ register: () => { throw new Error("拒绝注册"); } }), "kn", { zh: ZH, en: EN });
     assert.equal(pluginTranslate(), null, "注册被拒 ⇒ null ✓（调用方回落到字面文案 ✓）");
     resetPluginLocaleForTests();
   });
 });
 
-/*
- * **漏网的硬编码中文** ✗（用户第二轮："还漏了一个，再检查一下还有没有漏下的"✓）。
- *
- * 两个扫描 ✓：
- * ① 组件里的**字面兜底字典**（`const LITERAL = { key: "中文" }` ✓）——
- *    每个键都必须在**中英两份词典**里 ✓，否则英文界面下会漏出中文 ✓（这正是用户截图那一幕 ✓）；
- * ② `.tsx` 里**直接写在 JSX 上的中文**（文本节点 / `aria-label` / `title` / `placeholder` ✓）——
- *    一律不许有 ✓（要显示中文也得走词典 ✓）。
- */
 /*
  * **插件自带词典兜底** ✓（用户实测 2026-11："学习疑问"按钮切到英文后仍是中文 ✗）。
  *
@@ -146,14 +169,15 @@ describe("插件语言跟随系统 ✓", () => {
  */
 describe("插件自带词典兜底 ✓（宿主字典落后于插件这一版时）", () => {
   /** 模拟"旧实例还占着命名空间"的宿主：register 全抛、bind 只能翻出旧键 */
-  const staleService = () => {
-    const state = { active: "en" };
+  const staleService = (active = "en") => {
+    const state = { active };
     const hostZh = { oldKey: "旧键" };
     const hostEn = { oldKey: "Old key" };
+    const hostJa = { oldKey: "古いキー" };
     const service = {
       register: () => { throw new Error("locale namespace already has locale (stale plugin instance)"); },
-      getLocale: () => ({ active: state.active, locales: [{ id: "zh" }, { id: "en" }] }),
-      bind: () => (key) => (state.active === "zh" ? hostZh : hostEn)[key] ?? key,
+      getLocale: () => ({ active: state.active, locales: [{ id: "zh" }, { id: "en" }, { id: "ja" }] }),
+      bind: () => (key) => (state.active === "zh" ? hostZh : state.active === "ja" ? hostJa : hostEn)[key] ?? key,
     };
     return { service, state };
   };
@@ -163,13 +187,16 @@ describe("插件自带词典兜底 ✓（宿主字典落后于插件这一版时
     const { service, state } = staleService();
     const ZH = { oldKey: "旧键", questions: "学习疑问" };
     const EN = { oldKey: "Old key", questions: "Learning questions" };
-    attachPluginLocale(() => service, "kn", ZH, EN);
+    const JA = { oldKey: "古いキー", questions: "学習の疑問" };
+    attachPluginLocale(() => service, "kn", { zh: ZH, en: EN, ja: JA });
     const t = makeTranslator(undefined, ZH);
     assert.equal(t("oldKey"), "Old key", "宿主字典有的键照旧用宿主 ✓");
     assert.equal(t("questions"), "Learning questions", "宿主字典缺的新键必须由插件自带字典补成英文 ✓");
     state.active = "zh";
     assert.equal(t("questions"), "学习疑问", "切回中文后下一次调用立即跟随 ✓");
     assert.equal(pluginLocaleText("questions"), "学习疑问", "pluginLocaleText 也跟随当前语言 ✓");
+    state.active = "ja";
+    assert.equal(t("questions"), "学習の疑問", "切到日文 ⇒ 用插件自带日文字典 ✓（八语言的关键一条 ✓）");
     resetPluginLocaleForTests();
   });
 
@@ -186,14 +213,14 @@ describe("插件自带词典兜底 ✓（宿主字典落后于插件这一版时
       getLocale: () => ({ active: "en", locales: [{ id: "zh" }, { id: "en" }] }),
       bind: (ns) => (key) => dicts.get(`${ns}::en`)?.[key] ?? key,
     };
-    const dispose = attachPluginLocale(() => service, "kn", { questions: "学习疑问" }, { questions: "Learning questions" });
+    const dispose = attachPluginLocale(() => service, "kn", { zh: { questions: "学习疑问" }, en: { questions: "Learning questions" } });
     assert.equal(pluginTranslate()("questions"), "Learning questions");
     assert.ok(dicts.has("kn::zh") && dicts.has("kn::en"), "正常注册两份字典 ✓");
     dispose();
     assert.equal(dicts.size, 0, "卸载时必须把宿主字典**撤掉**（否则下一次 apply 注册不上 ✗）");
     assert.equal(pluginTranslate(), null, "注销后不能再返回旧翻译函数 ✓");
     /* 模拟热重载后的新一版：字典里多了新键，能重新注册成功 ✓ */
-    attachPluginLocale(() => service, "kn", { questions: "学习疑问", extra: "新问题" }, { questions: "Learning questions", extra: "New question" });
+    attachPluginLocale(() => service, "kn", { zh: { questions: "学习疑问", extra: "新问题" }, en: { questions: "Learning questions", extra: "New question" } });
     assert.equal(pluginTranslate()("extra"), "New question", "重新登记后新键也要能查到 ✓");
     resetPluginLocaleForTests();
   });
@@ -205,7 +232,8 @@ describe("插件自带词典兜底 ✓（宿主字典落后于插件这一版时
       getLocale: () => ({ locales: [] }),
       bind: () => (key) => key,
     };
-    attachPluginLocale(() => service, "kn", { questions: "学习疑问" }, { questions: "Learning questions" });
+    attachPluginLocale(() => service, "kn", { zh: { questions: "学习疑问" }, en: { questions: "Learning questions" } });
+    assert.equal(pluginLocaleId(), null, "拿不到 active ⇒ 不知道当前语言 ✓");
     assert.equal(pluginLocaleText("questions"), null, "拿不到 active 时不能硬猜成中/英 ✓");
     resetPluginLocaleForTests();
   });

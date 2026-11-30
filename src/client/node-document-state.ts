@@ -10,6 +10,26 @@
  * 6. 草稿按"库身份 + nodeId"缓存，面板卸载/切目标后可恢复，且不串库 ✓。
  */
 import type { NodeDocument } from "./node-document-client.ts";
+import { pluginLocaleText } from "./plugin-locale.ts";
+
+/**
+ * 编辑器这句提示里"逐条原因"的取词 ✓（2026-11-30 八语言 ✓）。
+ *
+ * 这些原因**不是** `const LITERAL` 字面表里的键（它们是函数里 `reasons.push(...)` 出来的 ✓），
+ * 以前写死中文 ⇒ 日文 / 德文界面里那一行仍是中文 ✗。现在走插件词典 ✓，
+ * 词典缺席（单测 / 老宿主）时仍然回落中文 ✓ ⇒ 行为与旧版一致 ✓。
+ *
+ * @param key - 词典键（`unsupported*` ✓）。
+ * @param literal - 中文字面兜底 ✓。
+ * @returns 当前语言下的原因文字 ✓。
+ */
+function reasonText(key: string, literal: string): string {
+  try {
+    return pluginLocaleText(key) ?? literal;
+  } catch {
+    return literal;
+  }
+}
 
 /** 编辑器文案（宿主 locale 缺席时的回落；正式文案在中英词典里 ✓） */
 export const EDITOR_LITERAL: Record<string, string> = {
@@ -694,7 +714,7 @@ export function scanUnsupportedSyntax(markdown: string): UnsupportedScan {
    * 这个判断必须在**挖掉代码块之前**做 ✓（下面 `stripped` 已经把围栏删了 ✓）。
    */
   if (/^\s*```+\s*latex\b/im.test(markdown)) {
-    reasons.push("LaTeX 围栏代码（会被渲染成公式）");
+    reasons.push(reasonText("unsupportedLatexFence", "LaTeX 围栏代码（会被渲染成公式）"));
   }
   const test = (pattern: RegExp, reason: string): void => {
     if (pattern.test(stripped) && !reasons.includes(reason)) reasons.push(reason);
@@ -724,18 +744,18 @@ export function scanUnsupportedSyntax(markdown: string): UnsupportedScan {
   const textWithoutEscapedAngles = textWithoutBreaks.replace(/\\</g, "&lt;");
   /* HTML 注释与"非 br"的标签 ✗ */
   if (/<!--[\s\S]*?-->/.test(textWithoutEscapedAngles) || /<\/?[A-Za-z][A-Za-z0-9-]*(\s[^>\n]*)?\/?>/.test(textWithoutEscapedAngles)) {
-    reasons.push("原始 HTML 标签");
+    reasons.push(reasonText("unsupportedRawHtml", "原始 HTML 标签"));
   }
   /* 指令 / MDX 容器：`:::note`、`::youtube`、MDX 注释写法之类 ✗ */
-  test(/^\s*:::{1,3}/m, "自定义指令（:::）");
-  test(/^\s*\{/m, "模板 / MDX 语法");
+  test(/^\s*:::{1,3}/m, reasonText("unsupportedDirective", "自定义指令（:::）"));
+  test(/^\s*\{/m, reasonText("unsupportedTemplate", "模板 / MDX 语法"));
   /* 脚注定义与引用 ✗ */
-  test(/^\[\^[^\]]+\]:/m, "脚注定义");
-  test(/\[\^[^\]]+\](?!:)/, "脚注引用");
+  test(/^\[\^[^\]]+\]:/m, reasonText("unsupportedFootnoteDef", "脚注定义"));
+  test(/\[\^[^\]]+\](?!:)/, reasonText("unsupportedFootnoteRef", "脚注引用"));
   /* 引用式链接定义（往返形式会变 ✗） */
-  test(/^\s*\[[^\]]+\]:\s+\S+/m, "引用式链接定义");
+  test(/^\s*\[[^\]]+\]:\s+\S+/m, reasonText("unsupportedRefLink", "引用式链接定义"));
   /* LaTeX 宏定义：KaTeX 子集之外，序列化未必保留 ✗ */
-  test(/^\s*\\newcommand/m, "LaTeX 宏定义");
+  test(/^\s*\\newcommand/m, reasonText("unsupportedLatexMacro", "LaTeX 宏定义"));
   /*
    * **刻意不判 `---`** ✗（第三次复查 P2-2）：正文里的 `---` 是标准**水平分隔线** ✓
    * （也可以是 Setext 标题的下划线 ✓），而 front-matter 早被宿主分离走了 ✓ ——

@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const { isZhSnapshot, readZh } = await import("../src/client/locale-choice.ts");
+const { activeLocaleOf, isZhSnapshot, readLocaleId, readZh } = await import("../src/client/locale-choice.ts");
 
 const index = await readFile(path.join(HERE, "..", "src", "client", "index.ts"), "utf8");
 const badges = await readFile(path.join(HERE, "..", "src", "client", "badges.ts"), "utf8");
@@ -57,18 +57,34 @@ describe("语言判定：只认宿主快照的 active", () => {
     assert.equal(readZh({ getLocale: () => undefined }), undefined);
     assert.equal(readZh({ getLocale: () => { throw new Error("boom"); } }), undefined);
   });
+
+  /*
+   * **八语言（2026-11-30）**：语言 id 本身也由这里读 ✓ —— `plugin-locale.ts` 的
+   * `pluginLocaleId()` 直接复用 `readLocaleId` ✓（判据只有一处 ✓，不再各模块各读一份快照 ✗）。
+   */
+  it("readLocaleId / activeLocaleOf：读的是 `active`，不是 `.id`", () => {
+    assert.equal(activeLocaleOf({ active: "ja" }), "ja");
+    assert.equal(activeLocaleOf({ active: "  fr-CA  " }), "fr-CA", "两侧空白要容忍");
+    assert.equal(activeLocaleOf({ id: "zh" }), undefined, "别再把 .id 当判据");
+    assert.equal(activeLocaleOf(undefined), undefined);
+    assert.equal(readLocaleId({ getLocale: () => ({ active: "ja-JP" }) }), "ja-JP");
+    assert.equal(readLocaleId({ getLocale: () => { throw new Error("boom"); } }), undefined);
+    assert.equal(readLocaleId(undefined), undefined);
+  });
 });
 
 describe("接线：文案每次渲染现取，语言跟随宿主设置", () => {
-  it("入口用 readZh(...) 判语言，不再读 getLocale().id", () => {
-    assert.ok(index.includes("readZh("), "要复用共用判定函数");
-    assert.equal(/getLocale\?\.\(\)\?\.id/.test(index), false, "不许再读不存在的 .id");
-    assert.ok(
-      index.includes("const zhNow = (): boolean => readZh(localeServiceNow()) ?? !prefersEnglish()"),
-      "每次调用现读快照",
-    );
-    assert.ok(index.includes("const localeServiceNow = (): LocaleServiceLike | undefined =>"), "服务按需现取，不缓存");
+  it("划词浮条文案走**词典**（八语言 ✓），不再写 zh 三元表达式", () => {
     assert.ok(index.includes("const selectionCopy = (): ChatSelectionCopy =>"), "文案按次生成");
+    assert.ok(
+      index.includes("const tr = makeTranslator(undefined, DICT_ZH)"),
+      "取词在**调用时**现读宿主语言（切语言即生效）",
+    );
+    const block = index.slice(index.indexOf("const selectionCopy = ()"), index.indexOf("registerChatSelectionBar(ctx as never"));
+    assert.equal(/zh \?/.test(block), false, "不许再写 `zh ? … : …` ✗ —— 那样加一门语言就要改一遍代码");
+    for (const key of ["selMulti", "selSelected", "selDone", "selRecommended", "selConfirm", "selFailed"]) {
+      assert.ok(block.includes(`tr("${key}`), `${key} 要走词典 ✓`);
+    }
     assert.ok(index.includes("registerChatSelectionBar(ctx as never, selectionCopy)"), "把生成函数交给注册处");
   });
 

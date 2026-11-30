@@ -1337,6 +1337,9 @@ function GraphPanelInner(props: {
           undo: t("planUndo"),
           undoDone: t("planUndoDone"),
           close: t("planClose"),
+          applyFailed: t("planApplyFailed"),
+          undoFailed: t("planUndoFailed"),
+          itemCount: t("planItemCount"),
         }}
       />
 

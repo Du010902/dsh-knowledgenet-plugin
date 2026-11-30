@@ -25,13 +25,41 @@ export interface LocaleServiceLike {
 }
 
 /**
+ * 快照里的**当前语言 id** ✓（只认 `active`，两侧空白去掉）。
+ *
+ * 八语言（2026-11-30）之后这是**唯一的语言判据来源** ✓：
+ * `plugin-locale.ts` 的取值 / 回退链都从它出发 ✓（不再各自读快照 ✗）。
+ *
+ * @param snapshot - 宿主 locale 快照（允许为空或形状不认识）。
+ * @returns 语言 id；拿不到 ⇒ `undefined` ✓（调用方**不硬猜** ✓）。
+ */
+export function activeLocaleOf(snapshot: LocaleSnapshotLike | null | undefined): string | undefined {
+  const active = typeof snapshot?.active === "string" ? snapshot.active.trim() : "";
+  return active === "" ? undefined : active;
+}
+
+/**
+ * 问宿主 locale 服务"现在是哪门语言"。
+ * @param service - `ctx.get("locale")` 拿到的服务（缺失 / API 变了 / 抛错都算拿不到）。
+ * @returns 语言 id；拿不到 ⇒ `undefined` ✓。
+ */
+export function readLocaleId(service: LocaleServiceLike | null | undefined): string | undefined {
+  try {
+    return activeLocaleOf(service?.getLocale?.());
+  } catch {
+    // 宿主服务抛错不该让插件挂掉：当成"拿不到"，由调用方兜底
+    return undefined;
+  }
+}
+
+/**
  * 快照是不是中文。
  * @param snapshot - 宿主 locale 快照（允许为空或形状不认识）。
  * @returns `true` = 中文；`false` = 明确不是中文；`undefined` = 拿不到 id（交给调用方兜底）。
  */
 export function isZhSnapshot(snapshot: LocaleSnapshotLike | null | undefined): boolean | undefined {
-  const active = typeof snapshot?.active === "string" ? snapshot.active.trim() : "";
-  if (active === "") return undefined;
+  const active = activeLocaleOf(snapshot);
+  if (active === undefined) return undefined;
   return active.toLowerCase().startsWith("zh");
 }
 

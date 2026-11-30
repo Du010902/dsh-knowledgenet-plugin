@@ -85,6 +85,12 @@ export interface PlanReviewProps {
     undoDone?: string;
     /** 关闭弹窗（× / Esc / 点背景）的提示：与"取消"同一语义（丢弃 ✓） */
     close?: string;
+    /** 落地失败时的兜底提示（宿主没给 message 才用 ✓） */
+    applyFailed?: string;
+    /** 撤销失败时的兜底提示（同上 ✓） */
+    undoFailed?: string;
+    /** 提案卡右上角的条数（`{count}` 占位 ✓） */
+    itemCount?: string;
   };
 }
 
@@ -115,6 +121,9 @@ const LITERAL: Record<string, string> = {
   planUndo: "撤销本次新建",
   planUndoDone: "已撤销：{n} 个节点已删除（都是这次落地新建的）",
   planClose: "取消这提案（丢弃它）",
+  planApplyFailed: "落地失败",
+  planUndoFailed: "撤销失败",
+  planItemCount: "{count} 条",
 };
 
 /**
@@ -155,6 +164,9 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
     undo: props.copy?.undo ?? LITERAL.planUndo,
     undoDone: props.copy?.undoDone ?? LITERAL.planUndoDone,
     close: props.copy?.close ?? LITERAL.planClose,
+    applyFailed: props.copy?.applyFailed ?? LITERAL.planApplyFailed,
+    undoFailed: props.copy?.undoFailed ?? LITERAL.planUndoFailed,
+    itemCount: props.copy?.itemCount ?? LITERAL.planItemCount,
   };
 
   const report = (step: string, detail: Record<string, unknown> | null = null): void => {
@@ -325,7 +337,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
     try {
       const body = await post({ kind: "apply-plan", root: props.root, planId: plan.id, itemIds: ids });
       if (body.ok !== true) {
-        setError(body.error?.message ?? "落地失败");
+        setError(body.error?.message ?? copy.applyFailed);
         report("plan-apply-failed", { message: body.error?.message ?? "" });
         return;
       }
@@ -351,7 +363,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
     try {
       const body = await post({ kind: "undo-plan", root: props.root, planId: plan.id });
       if (body.ok !== true) {
-        setError(body.error?.message ?? "撤销失败");
+        setError(body.error?.message ?? copy.undoFailed);
         report("plan-undo-failed", { message: body.error?.message ?? "" });
         return;
       }
@@ -452,7 +464,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
               return (
                 <div className="kn-pdialog-card" key={plan.id}>
                   <div className="kn-pdialog-cardhead">
-                    <span className="kn-pdialog-cardtitle">{`${plan.items.length} 条`}</span>
+                    <span className="kn-pdialog-cardtitle">{copy.itemCount.replace("{count}", String(plan.items.length))}</span>
                     <span className="kn-pdialog-meta">{formatPlanTime(plan.createdAt)}</span>
                   </div>
                   {plan.summary === "" ? null : <div className="kn-pdialog-summary">{plan.summary}</div>}

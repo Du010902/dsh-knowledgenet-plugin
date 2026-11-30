@@ -330,11 +330,27 @@ profile 的 `cordis.patch.yml` 插入本插件（`@local/dsh-knowledgenet`）。
 仓库里的 `src/`、`tests/`、`scripts/`、`tools/`、`build.mjs`、`design/` 是**开发内容** ✓，不会发到用户机器上 ✓
 （所以它们留在 git 里不影响安装 ✓；要自己构建 / 跑测试见下面「开发」✓）。
 
+## 界面语言
+
+插件**跟随 DSH 的界面语言**，支持 DSH 随安装包发布的全部 8 种语言：
+`zh`（中文）/ `en`（English）/ `ja`（日本語）/ `es`（Español）/ `fr`（Français）/
+`de`（Deutsch）/ `ru`（Русский）/ `pt`（Português）✓ —— 不需要在插件里单独设置 ✓。
+
+- 在 DSH 设置里切语言后，插件界面**下一次渲染就跟随** ✓（词典是"调用时现读当前语言"的，不是注册时钉死 ✗）。
+- 词典：`zh` / `en` 在 `src/client/index.ts`（与组件字面兜底同源），其余 6 门在 `src/client/locales/<id>.ts`；
+  注册与回退链（精确语言 → 主标签 → `en`）在 `src/client/plugin-locale.ts`。
+- 插件元数据（插件市场/详情页里的标题与简介）在 `locale/<id>.json`，格式是
+  `{"meta": {"title", "description"}}` ✓（与 DSH 官方包一致 ✓；旧版写成顶层 `{title, description}`
+  宿主**读不到** ✗）。
+- 守门测试：`tests/locales.test.mjs` 逐条比对 8 门语言的**键集 / 占位符 / 是否真的翻译了 / 元数据是否齐全** ✓。
+- 边界：宿主半（`index.js`）里的**工具描述与工具结果诊断文本是给模型看的数据**，不随界面语言翻译；
+  知识库里的节点标题、正文、别名按原文显示 ✓。
+
 ## 开发
 
 ```bash
 node build.mjs                 # 构建宿主 + 客户端 + 布局 Worker + Mermaid 运行时（四个产物）
-node --test "tests/*.test.mjs" # 全部测试（当前 978 个，全绿）
+node --test "tests/*.test.mjs" # 全部测试（当前 1000 个，全绿）
 node scripts/sync-vendor.mjs --check   # 上游副本必须逐字节一致（77 个文件）
 ```
 
@@ -349,6 +365,8 @@ node --test tests/inline-format.browser.mjs   # 行内格式（真实面板 UI�
 node --test tests/block-robustness.browser.mjs   # 粘贴/引用块健壮性（外部代码粘成代码块、空引用可删除、误判样本）
 node --test tests/node-conversations.browser.mjs   # 节点对话：侧栏标签恢复 / 历史实时更新 / 新建前置（输入后按 Enter）→ 打开笔记 → 创建对话 / 在资源管理器中显示（假 fetcher 记录 reveal-note 请求 ✓）
 node --test tests/selection-bar.browser.mjs   # 划词浮条与宿主「引用」共存：挂进同一条浮层 / 矩形不相交 / 同一套胶囊外观 / Esc / 跟随收起 / 宿主晚一帧 / 兜底定位
+node --test tests/node-questions.browser.mjs   # 问题功能（面板 / 来源导航 / 建前置）+「学习疑问」与同排按钮样式一致
+node --test tests/eight-language.browser.mjs   # 八语言：6 门追加语言的词典当宿主 `t` 交给真实组件 ⇒ 标题栏 / 标签芯片真的显示那一门 ✓
 ```
 
 - 上游（`src/vendor/upstream/**`）是**逐字节冻结**的开放格式实现：只读、不手改；
@@ -361,7 +379,7 @@ node --test tests/selection-bar.browser.mjs   # 划词浮条与宿主「引用�
 
 ## 已知取舍 / 尚未实现
 
-- **两个客户端产物**：`client.js` **8.12 MB**（回到加 Mermaid 之前的量级 ✓）
+- **两个客户端产物**：`client.js` **8.47 MB**（八语言词典自带在内 ✓，约 +0.14 MB；体量主要仍来自 Milkdown/Mermaid 等内联第三方 ✓）
   + 按需加载的 `client.mermaid.js` **3.43 MB**（minified，gzip 916 KB）。实测（headless Chrome，5 轮中位数）
   页面启动相对旧产物 **+26.9 ms pluginReady / +14.7 ms 可交互**（拆分前是 +454.5 / +474.0 ✓）；
   代价是**每页首次开图多 ~0.21 s**（运行时下载+求值），但「页面启动 → 第一张图」反而早 ~0.24 s ✓，

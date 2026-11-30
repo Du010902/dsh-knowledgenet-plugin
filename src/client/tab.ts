@@ -13,8 +13,8 @@
  */
 import {
   graphTabDefinition,
+  graphTabText,
   guideEntryInject,
-  prefersEnglish,
   type SidebarRightNavigation,
 } from "./tab-definition.ts";
 import { reportDiag } from "./diag.ts";
@@ -48,7 +48,8 @@ function registerIn(scoped: TabContext, locale: string | undefined): string | un
     locale === undefined ? options : { ...options, locale };
 
   // 传图标：宿主用它在 + 菜单与指南卡片里渲染条目（缺了会走无图标兜底样式，外观不一致）
-  const definition = graphTabDefinition(prefersEnglish(), GraphPanelIcon as unknown);
+  // 文案传 `graphTabText`：**调用时**现读宿主语言 ✓（八语言都能翻 ✓，切语言不用重注册 ✓）
+  const definition = graphTabDefinition(graphTabText, GraphPanelIcon as unknown);
   const registerDefinition = (): unknown => registry.register?.(definition);
   // shipped 插件都把注册包在 effect 里（生命期与插件一致，卸载即注销）
   if (typeof scoped.effect === "function") scoped.effect(registerDefinition, "knowledgenet: right sidebar tab type");

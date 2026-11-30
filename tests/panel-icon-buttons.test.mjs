@@ -143,7 +143,7 @@ describe("图谱标签图标：照抄用户给的那枚（三个节点 + 三条�
   });
 
   it("两处都用它：标签页（tab.ts）与「开始」页卡片（guide 条目）", () => {
-    assert.ok(tab.includes("graphTabDefinition(prefersEnglish(), GraphPanelIcon as unknown)"), "标签页传入这枚图标");
+    assert.ok(tab.includes("graphTabDefinition(graphTabText, GraphPanelIcon as unknown)"), "标签页传入这枚图标");
     /* guide 条目必须把图标也带上 —— 宿主是 `entry.icon ?? CubeGlyph`，漏了就变成灰色占位方块 ✗ */
     assert.match(
       tabDefinition,
