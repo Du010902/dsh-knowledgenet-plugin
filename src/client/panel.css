@@ -2275,6 +2275,17 @@
 .kn-editor-tools > .kn-node-conversations { margin-left: auto; }
 .kn-editor-tools .kn-understanding-button { min-height: 28px; padding: 3px 9px; font-size: 12px; }
 .kn-editor-tools .kn-note-relations > button { min-height: 28px; padding: 4px 7px; font-size: 12px; }
+/*
+ * **标题栏里的「学习疑问」= 同排「对话 / 前置 / 被依赖」那颗次级文字按钮** ✓
+ * （用户截图 2026-11-30：只有它是主文字色、也没有最小高度 ⇒ 同一排里显得又黑又大，像另一个控件 ✗）。
+ * 取色 / 行高 / 内边距 / 悬停底色全部对齐关系按钮 ✓（`.kn-note-relations button` 那一套 ✓）；
+ * 展开态仍按关系按钮的做法用主色高亮 ✓。
+ * ⚠️ 这三条是**同权重最后声明** ✓，会压过文件开头那条 `.kn-question-toggle[aria-expanded="true"]` ✗
+ * ⇒ 展开态必须在这里再声明一次 ✓（否则打开「学习疑问」面板后按钮反而变回次级灰 ✓）。
+ */
+.kn-editor-tools > .kn-question-toggle { min-height: 28px; padding: 4px 7px; font-size: 12px; color: var(--dsw-alias-label-secondary); }
+.kn-editor-tools > .kn-question-toggle:hover:not([aria-expanded="true"]) { background: color-mix(in srgb, var(--dsw-alias-label-primary) 7%, transparent); }
+.kn-editor-tools > .kn-question-toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-text); }
 .kn-editor-tools > .kn-note-relations:not(.kn-node-conversations) {
   padding-left: 6px;
   border-left: 1px solid var(--line);
@@ -2316,7 +2327,8 @@
 @container (max-width: 340px) {
   .kn-editor-heading { padding-inline: 10px; }
   .kn-editor-tools { gap: 4px; }
-  .kn-editor-tools .kn-note-relations > button { padding-inline: 5px; font-size: 11px; }
+  .kn-editor-tools .kn-note-relations > button,
+  .kn-editor-tools > .kn-question-toggle { padding-inline: 5px; font-size: 11px; }
 }
 @container (max-width: 600px) {
   .kn-graph:has(.kn-sel) .universe-status { top: 60px; }

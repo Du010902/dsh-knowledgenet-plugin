@@ -134,6 +134,22 @@ test("question panel, source navigation, and prerequisite promotion in the built
     const toggle = editor.getByRole("button", { name: "学习疑问", exact: true });
     await toggle.waitFor();
     assert.equal(await toggle.getAttribute("aria-expanded"), "false");
+    /*
+     * **标题栏那颗「学习疑问」必须和同排的「前置 / 被依赖」是同一套次级文字按钮** ✓
+     * （用户 2026-11-30 截图：只有它是主文字色、热区还矮 2px ⇒ 同一排里像另一个控件 ✗）。
+     * 这里量真实 computed style（取色 / 字号 / 内边距 / 最小高度 / 实际高度 ✓）；
+     * 取色等声明的数值由 `tests/editor-toolbar-style.test.mjs` 逐项钉死 ✓。
+     */
+    const metrics = (locator) => locator.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        color: style.color, fontSize: style.fontSize, padding: style.padding,
+        minHeight: style.minHeight,
+        height: Math.round(element.getBoundingClientRect().height * 100) / 100,
+      };
+    });
+    assert.deepEqual(await metrics(toggle), await metrics(editor.getByRole("button", { name: "前置 0", exact: true })),
+      "「学习疑问」要和同排的「前置 / 被依赖」长得一模一样 ✓（否则用户一眼看出不一致 ✗）");
     await toggle.click();
     const pane = editor.getByRole("region", { name: "学习疑问" });
     const layout = () => editor.locator(".kn-editor-content").evaluate((element) => getComputedStyle(element).flexDirection);
