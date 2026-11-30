@@ -3,7 +3,9 @@ import { UnderstandingButton } from "./UnderstandingButton.tsx";
 import { NoteRelations } from "./NoteRelations.tsx";
 import { RevealInFileManager } from "./RevealInFileManager.tsx";
 import { NodeQuestions, type NoteQuestionDraft } from "./NodeQuestions.tsx";
-import type { ChatQuestionSource, NodeQuestion, QuestionSource } from "../shared/node-questions.ts";
+import type {
+  ChatQuestionSource, NodeQuestion, NodeQuestionList, QuestionGroupSource, QuestionSource,
+} from "../shared/node-questions.ts";
 import { findQuestionBlock, normalizedQuestionText, postQuestion, QUESTION_ZH } from "./node-questions-client.ts";
 import { openFileQuestion, questionNotice } from "./question-navigation.ts";
 import type { GraphSnapshot } from "../vendor/upstream/data/types.ts";
@@ -831,8 +833,39 @@ export function NodeDocumentEditor(props: {
   }, [snapshotDraft, tab, richStatus.composing, state.draft, state.base, state.hash, state.snapshot, props.onClose, props.onOpenConversation]);
 
   function recordQuestion(excerpt: string, block: number): void {
-    setQuestionDraft({ id: crypto.randomUUID(), title: excerpt.slice(0, 120), source: { kind: "note", nodeId, excerpt, block } });
+    /* 一级（笔记来源）默认就用这篇笔记的名字 ✓（表单里可改 ✓） */
+    setQuestionDraft({
+      id: crypto.randomUUID(), title: excerpt.slice(0, 120),
+      source: { kind: "note", nodeId, excerpt, block }, groupTitle: title,
+    });
     setQuestionsOpen(true);
+  }
+
+  /**
+   * 点一级（来源上下文）⇒ 回到那一组的出处 ✓（2026-11-30 两级疑问 ✓）。
+   * - 对话轮次：打开/切换对话并定位到该轮用户提问那一条 ✓（不用 excerpt，滚到消息即可 ✓）；
+   * - 笔记：就是当前这篇 ⇒ 不动作；别的笔记 ⇒ 走 `onOpenNode`（与「前置 / 被依赖」列表同一条路 ✓）；
+   * - 文档：直接打开那个工作区文档 ✓。
+   */
+  function openQuestionGroup(source: QuestionGroupSource): void {
+    if (source.kind === "chat") {
+      if (!props.onOpenConversation) { questionNotice(t("questionUnavailable")); return; }
+      pendingConversationRef.current = {
+        sessionId: source.sessionId,
+        source: { kind: "chat", ...source },
+        onError: () => questionNotice(t("questionUnavailable")),
+      };
+      leaveRich("conversation");
+      return;
+    }
+    if (source.kind === "file") {
+      try { openFileQuestion(source); }
+      catch { questionNotice(t("questionUnavailable")); }
+      return;
+    }
+    if (source.nodeId === nodeId) return;
+    if (props.onOpenNode) props.onOpenNode(source.nodeId);
+    else questionNotice(t("questionUnavailable"));
   }
 
   async function locateQuestion(item: NodeQuestion & { source: QuestionSource }, signal: AbortSignal): Promise<void> {
@@ -848,7 +881,7 @@ export function NodeDocumentEditor(props: {
       return;
     }
     if (source.kind === "file") {
-      await postQuestion<NodeQuestion[]>(props.target, { kind: "list-node-questions", nodeId, questionId: item.id }, props.fetcher, signal);
+      await postQuestion<NodeQuestionList>(props.target, { kind: "list-node-questions", nodeId, questionId: item.id }, props.fetcher, signal);
       signal.throwIfAborted();
       try { openFileQuestion(source); }
       catch { throw new Error(t("questionUnavailable")); }
@@ -1285,6 +1318,7 @@ export function NodeDocumentEditor(props: {
       {questionsOpen ? <NodeQuestions key={`${questionsRoot ?? props.libraryKey ?? ""}:${nodeId}`} id={questionsId}
         nodeId={nodeId} nodeTitle={title} root={questionsRoot} target={props.target} graph={props.graph}
         draft={questionDraft} fetcher={props.fetcher} t={props.t} onLocate={locateQuestion}
+        onOpenGroup={openQuestionGroup}
         onPromoted={() => { props.onRelationsChanged?.(); setOpenPrerequisitesRequest((value) => value + 1); }} /> : null}
       </div>
 

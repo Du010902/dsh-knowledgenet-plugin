@@ -560,21 +560,23 @@ async function copyConversationIdentity(root, from, to) {
 	nodes[to] = [...byId.values()];
 	await writeConversationIndex(root, nodes);
 }
-//#endregion
-//#region src/shared/node-questions.ts
+function isNonempty(text, max) {
+	return typeof text === "string" && text.trim() !== "" && text.length <= max && !text.includes("\0");
+}
+function isIndex(n, min) {
+	return typeof n === "number" && Number.isSafeInteger(n) && n >= min;
+}
 function readQuestionSource(input) {
 	if (!input || typeof input !== "object") return void 0;
 	const value = input;
-	const nonempty = (text, max) => typeof text === "string" && text.trim() !== "" && text.length <= max && !text.includes("\0");
-	const index = (n, min) => typeof n === "number" && Number.isSafeInteger(n) && n >= min;
-	if (value.kind === "note" && nonempty(value.nodeId, 300) && nonempty(value.excerpt, 500) && index(value.block, 0)) return {
+	if (value.kind === "note" && isNonempty(value.nodeId, 300) && isNonempty(value.excerpt, 500) && isIndex(value.block, 0)) return {
 		kind: "note",
 		nodeId: value.nodeId,
 		excerpt: value.excerpt,
 		block: value.block
 	};
-	if (!nonempty(value.sessionId, 300)) return void 0;
-	if (value.kind === "chat" && nonempty(value.messageKey, 500) && (value.seq === void 0 || index(value.seq, 0)) && (value.excerpt === void 0 || nonempty(value.excerpt, 500)) && (value.offset === void 0 || value.excerpt !== void 0 && index(value.offset, 0))) return {
+	if (!isNonempty(value.sessionId, 300)) return void 0;
+	if (value.kind === "chat" && isNonempty(value.messageKey, 500) && (value.seq === void 0 || isIndex(value.seq, 0)) && (value.excerpt === void 0 || isNonempty(value.excerpt, 500)) && (value.offset === void 0 || value.excerpt !== void 0 && isIndex(value.offset, 0))) return {
 		kind: "chat",
 		sessionId: value.sessionId,
 		messageKey: value.messageKey,
@@ -582,16 +584,150 @@ function readQuestionSource(input) {
 		...value.excerpt === void 0 ? {} : { excerpt: value.excerpt },
 		...value.offset === void 0 ? {} : { offset: value.offset }
 	};
-	if (value.kind === "file" && nonempty(value.path, 4096) && !/[\\:]/.test(value.path) && value.path.split("/").every((part) => part !== "" && part !== "." && part !== "..") && (value.line === void 0 || index(value.line, 1))) return {
+	if (value.kind === "file" && isNonempty(value.path, 4096) && !/[\\:]/.test(value.path) && value.path.split("/").every((part) => part !== "" && part !== "." && part !== "..") && (value.line === void 0 || isIndex(value.line, 1))) return {
 		kind: "file",
 		sessionId: value.sessionId,
 		path: value.path,
 		...value.line === void 0 ? {} : { line: value.line }
 	};
 }
+/** 校验一级来源 ✓（客户端输入的 `file` 绝对路径版本由宿主先转成 `path` 再进来 ✓）。 */
+function readQuestionGroupSource(input) {
+	if (!input || typeof input !== "object") return void 0;
+	const value = input;
+	if (value.kind === "chat" || value.kind === "file") {
+		if (!isNonempty(value.sessionId, 300)) return void 0;
+	}
+	if (value.kind === "chat") {
+		if (isNonempty(value.messageKey, 500) && (value.seq === void 0 || isIndex(value.seq, 0))) return {
+			kind: "chat",
+			sessionId: value.sessionId,
+			messageKey: value.messageKey,
+			...value.seq === void 0 ? {} : { seq: value.seq }
+		};
+		return;
+	}
+	if (value.kind === "note") return isNonempty(value.nodeId, 300) ? {
+		kind: "note",
+		nodeId: value.nodeId
+	} : void 0;
+	if (value.kind === "file") {
+		if (isNonempty(value.path, 4096) && !/[\\:]/.test(value.path) && value.path.split("/").every((part) => part !== "" && part !== "." && part !== "..") && (value.line === void 0 || isIndex(value.line, 1))) return {
+			kind: "file",
+			sessionId: value.sessionId,
+			path: value.path,
+			...value.line === void 0 ? {} : { line: value.line }
+		};
+		return;
+	}
+}
+/**
+* 校验一条一级记录 ✓（存储层用：`node-questions.json` 里读出来的每一级都要过这里 ✓）。
+*
+* **标题允许为空** ✓：旧数据迁移出来的笔记一级没有标题 ✓，
+* 读取时用节点标题补 ✓（不落盘也无所谓 ✓）；用户也可以改标题 ✓。
+* @param input - 原始 JSON 值。
+* @returns 合法的一级；不合法 ⇒ `undefined` ✓（调用方按"文件损坏"处理 ✓）。
+*/
+function readQuestionGroup(input) {
+	if (!input || typeof input !== "object") return void 0;
+	const value = input;
+	const source = readQuestionGroupSource(value.source);
+	if (!source) return void 0;
+	const title = typeof value.title === "string" ? value.title : void 0;
+	if (!isNonempty(value.id, 120) || !isNonempty(value.key, 600) || title === void 0 || title.length > 120 || /[\r\n\0]/.test(title) || typeof value.processed !== "boolean") return void 0;
+	return {
+		id: value.id,
+		key: value.key,
+		title,
+		processed: value.processed,
+		source
+	};
+}
+/**
+* 一级的**去重键** ✓（同一来源只有一个一级 ✓）。
+* @param source - 已校验的来源 ✓。
+* @returns `turn:<session>:<messageKey>` / `note:<nodeId>` / `file:<session>:<path>` ✓。
+*/
+function questionGroupKey(source) {
+	if (source.kind === "chat") return `turn:${source.sessionId}:${source.messageKey}`;
+	if (source.kind === "note") return `note:${source.nodeId}`;
+	return `file:${source.sessionId}:${source.path}`;
+}
+/**
+* 给"旧数据 / 没有一级信息"的疑问算一个可归的级 ✓（迁移用，纯函数便于单测 ✓）。
+*
+* 规则（用户 2026-11-30 确认："能归的归，旧对话条目放未分组" ✓）：
+* - 笔记来源 ⇒ `note:<nodeId>`（标题留空，读取时用节点标题补 ✓）；
+* - 文件来源 ⇒ `file:<session>:<path>`（标题用文件名 ✓）；
+* - 对话来源 ⇒ **不归** ✗（旧数据没存轮次 / 用户消息，事后猜会归错 ✓）。
+* @param question - 旧疑问 ✓。
+* @returns 能归的来源；对话来源 ⇒ `undefined` ✓。
+*/
+function legacyQuestionGroupSource(question) {
+	const source = question.source;
+	if (source?.kind === "note") return {
+		kind: "note",
+		nodeId: source.nodeId
+	};
+	if (source?.kind === "file") return {
+		kind: "file",
+		sessionId: source.sessionId,
+		path: source.path
+	};
+}
 //#endregion
 //#region src/host/node-question-file.ts
 const FILE = "node-questions.json";
+/** 当前存储版本 ✓：v1 = 扁平疑问（数组）；v2 = `{groups, questions}` ✓（2026-11-30 两级疑问 ✓） */
+const VERSION = 2;
+/**
+* 给旧数据里"能归组"的疑问造一个**稳定**的一级 id ✓。
+*
+* 为什么不用 `randomUUID()`：v1 文件在**第一次写入**之前可能被读很多次 ✓，
+* 每次随机 id 会让同一级的勾选 / 改名对不上 ✓。用 key 的哈希 ⇒ 读多少次都一样 ✓。
+* @param key - 一级去重键 ✓。
+* @returns 满足宿主校验的 id（`[a-zA-Z0-9_-]` ✓）。
+*/
+function legacyGroupId(key) {
+	let hash = 5381;
+	for (let index = 0; index < key.length; index += 1) hash = (hash << 5) + hash + key.charCodeAt(index) >>> 0;
+	return `legacy-${hash.toString(36)}-${key.length.toString(36)}`;
+}
+/** 旧文件里能直接算出来的标题：文件来源用文件名 ✓；笔记来源留空（读取时用节点标题补 ✓） */
+function legacyGroupTitle(source) {
+	if (source.kind === "file") return source.path.split("/").at(-1) ?? "";
+	return "";
+}
+/** 解析一条疑问 ✓（v1 / v2 共用 ✓） */
+function readQuestion(entry, ids) {
+	if (!entry || typeof entry !== "object") return void 0;
+	const value = entry;
+	if (typeof value.id !== "string" || !value.id || ids.has(value.id) || typeof value.title !== "string" || !value.title.trim()) return void 0;
+	const processed = value.processed;
+	if (typeof processed !== "boolean") return void 0;
+	const source = readQuestionSource(value.source);
+	if (value.source !== void 0 && source === void 0) return void 0;
+	ids.add(value.id);
+	const groupId = typeof value.groupId === "string" && value.groupId !== "" ? value.groupId : void 0;
+	return {
+		id: value.id,
+		title: value.title,
+		processed,
+		...source ? { source } : {},
+		...groupId === void 0 ? {} : { groupId }
+	};
+}
+/**
+* 读 `node-questions.json` ✓。
+*
+* **v1（扁平数组）在这里迁移成 v2** ✓（用户 2026-11-30 确认的规则 ✓）：
+* - 笔记 / 文件来源的旧疑问自动归到"来源级" ✓；
+* - 旧**对话**疑问没有轮次 / 用户消息信息 ⇒ 保持**未分组** ✓（不瞎猜 ✓）。
+* 不落盘；下一次写入时自然升成 v2 ✓。
+* @param root - 库根 ✓。
+* @returns 节点 id → `{groups, questions}` ✓。
+*/
 async function readQuestionIndex(root) {
 	const nodes = Object.create(null);
 	let text;
@@ -602,22 +738,77 @@ async function readQuestionIndex(root) {
 		throw error;
 	}
 	const data = JSON.parse(text);
-	if (data?.version !== 1 || !data.nodes || typeof data.nodes !== "object" || Array.isArray(data.nodes)) throw new Error("Invalid node question index");
-	for (const [nodeId, entries] of Object.entries(data.nodes)) {
-		if (!Array.isArray(entries)) throw new Error("Invalid node question list");
+	if (data === null || typeof data !== "object") throw new Error("Invalid node question index");
+	if (data.version === 1) return migrateLegacyIndex(data, nodes);
+	if (data.version !== VERSION) throw new Error("Invalid node question index version");
+	if (!data.nodes || typeof data.nodes !== "object" || Array.isArray(data.nodes)) throw new Error("Invalid node question index");
+	for (const [nodeId, raw] of Object.entries(data.nodes)) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid node question bucket");
+		const bucket = raw;
+		const groups = [];
+		const groupIds = /* @__PURE__ */ new Set();
+		const groupKeys = /* @__PURE__ */ new Set();
+		for (const entry of Array.isArray(bucket.groups) ? bucket.groups : []) {
+			const group = readQuestionGroup(entry);
+			if (!group || groupIds.has(group.id) || groupKeys.has(group.key)) throw new Error("Invalid node question group");
+			groupIds.add(group.id);
+			groupKeys.add(group.key);
+			groups.push(group);
+		}
 		const ids = /* @__PURE__ */ new Set();
-		nodes[nodeId] = entries.map((entry) => {
-			if (!entry || typeof entry.id !== "string" || !entry.id || ids.has(entry.id) || typeof entry.title !== "string" || !entry.title.trim() || typeof entry.processed !== "boolean") throw new Error("Invalid node question");
-			const source = readQuestionSource(entry.source);
-			if (entry.source !== void 0 && source === void 0) throw new Error("Invalid node question source");
-			ids.add(entry.id);
-			return {
-				id: entry.id,
-				title: entry.title,
-				processed: entry.processed,
-				...source ? { source } : {}
-			};
-		});
+		const questions = [];
+		for (const entry of Array.isArray(bucket.questions) ? bucket.questions : []) {
+			const question = readQuestion(entry, ids);
+			if (!question) throw new Error("Invalid node question");
+			if (question.groupId !== void 0 && !groupIds.has(question.groupId)) throw new Error("Invalid node question group reference");
+			questions.push(question);
+		}
+		nodes[nodeId] = {
+			groups,
+			questions
+		};
+	}
+	return nodes;
+}
+/** v1 → v2 迁移 ✓（规则见 {@link readQuestionIndex} 的说明 ✓） */
+function migrateLegacyIndex(data, nodes) {
+	if (!data.nodes || typeof data.nodes !== "object" || Array.isArray(data.nodes)) throw new Error("Invalid node question index");
+	for (const [nodeId, raw] of Object.entries(data.nodes)) {
+		if (!Array.isArray(raw)) throw new Error("Invalid node question list");
+		const ids = /* @__PURE__ */ new Set();
+		const questions = [];
+		const groups = [];
+		const byKey = /* @__PURE__ */ new Map();
+		for (const entry of raw) {
+			const question = readQuestion(entry, ids);
+			if (!question) throw new Error("Invalid node question");
+			const source = legacyQuestionGroupSource(question);
+			if (source === void 0) {
+				questions.push(question);
+				continue;
+			}
+			const key = questionGroupKey(source);
+			let group = byKey.get(key);
+			if (group === void 0) {
+				group = {
+					id: legacyGroupId(key),
+					key,
+					title: legacyGroupTitle(source),
+					processed: false,
+					source
+				};
+				byKey.set(key, group);
+				groups.push(group);
+			}
+			questions.push({
+				...question,
+				groupId: group.id
+			});
+		}
+		nodes[nodeId] = {
+			groups,
+			questions
+		};
 	}
 	return nodes;
 }
@@ -625,9 +816,10 @@ async function readQuestionIndex(root) {
 async function writeQuestionIndex(root, nodes) {
 	const target = join(root, FILE);
 	const temp = target + "." + randomUUID() + ".tmp";
+	const kept = Object.fromEntries(Object.entries(nodes).filter(([, bucket]) => bucket.groups.length > 0 || bucket.questions.length > 0));
 	await writeFile(temp, JSON.stringify({
-		version: 1,
-		nodes
+		version: VERSION,
+		nodes: kept
 	}, null, 2) + "\n", { flag: "wx" });
 	try {
 		await rename(temp, target);
@@ -641,15 +833,41 @@ async function copyQuestionIdentity(root, from, to) {
 	const nodes = await readQuestionIndex(root);
 	const owned = nodes[from];
 	if (!owned) return;
-	const entries = new Map(owned.map((entry) => [entry.id, entry.source?.kind === "note" && entry.source.nodeId === from ? {
-		...entry,
+	const groups = owned.groups.map((group) => group.source.kind === "note" && group.source.nodeId === from ? {
+		...group,
+		key: `note:${to}`,
 		source: {
-			...entry.source,
+			...group.source,
 			nodeId: to
 		}
-	} : entry]));
-	for (const entry of nodes[to] ?? []) entries.set(entry.id, entry);
-	nodes[to] = [...entries.values()];
+	} : group);
+	const target = nodes[to] ?? {
+		groups: [],
+		questions: []
+	};
+	const groupIds = new Set(target.groups.map((group) => group.id));
+	const mergedGroups = [...target.groups];
+	for (const group of groups) {
+		if (groupIds.has(group.id)) continue;
+		groupIds.add(group.id);
+		mergedGroups.push(group);
+	}
+	const questions = new Map(target.questions.map((question) => [question.id, question]));
+	for (const question of owned.questions) {
+		const source = question.source?.kind === "note" && question.source.nodeId === from ? {
+			...question.source,
+			nodeId: to
+		} : question.source;
+		questions.set(question.id, {
+			...question,
+			...source ? { source } : {}
+		});
+	}
+	nodes[to] = {
+		groups: mergedGroups,
+		questions: [...questions.values()]
+	};
+	delete nodes[from];
 	await writeQuestionIndex(root, nodes);
 }
 //#endregion
@@ -5885,33 +6103,113 @@ async function questionFileSource(input, cwd) {
 		path: path.split(sep).join("/")
 	});
 }
+/** 一级来源校验：客户端的 `file` 绝对路径先转成库内相对路径 ✓（与疑问来源同一套 ✓）。 */
+async function questionGroupFileSource(input, cwd) {
+	if (typeof input.absolutePath !== "string" || !isAbsolute(input.absolutePath)) return void 0;
+	const [base, file] = await Promise.all([realpath(cwd), realpath(input.absolutePath)]);
+	const path = relative(base, file);
+	if (path === "" || path === ".." || path.startsWith(".." + sep) || isAbsolute(path) || !(await stat(file)).isFile()) return;
+	return readQuestionGroupSource({
+		...input,
+		path: path.split(sep).join("/")
+	});
+}
+/**
+* 一级标题为空时用节点标题补 ✓（旧数据迁移出来的笔记一级没有标题 ✓）。
+* @param root - 库根 ✓。
+* @param group - 一级 ✓。
+* @returns 补过标题的一级 ✓（不落盘；用户改了标题就优先用存储的 ✓）。
+*/
+async function withResolvedTitle(root, group) {
+	if (group.title !== "") return group;
+	if (group.source.kind === "note") {
+		const read = await readNodeFast(root, group.source.nodeId).catch(() => void 0);
+		const title = read?.ok ? read.node.title.trim().slice(0, 120) : "";
+		return title === "" ? group : {
+			...group,
+			title
+		};
+	}
+	if (group.source.kind === "file") {
+		const title = group.source.path.split("/").at(-1) ?? "";
+		return title === "" ? group : {
+			...group,
+			title
+		};
+	}
+	return group;
+}
+/** 把存储形状整理成对外形状（补标题 ✓） */
+async function present(root, bucket) {
+	return {
+		groups: await Promise.all((bucket?.groups ?? []).map((group) => withResolvedTitle(root, group))),
+		questions: bucket?.questions ?? []
+	};
+}
 async function listQuestions(root, nodeId) {
 	if (!(await readNodeFast(root, nodeId)).ok) throw new Error("没有找到这个知识点");
-	return (await readQuestionIndex(root))[nodeId] ?? [];
+	return present(root, (await readQuestionIndex(root))[nodeId]);
+}
+/** 同一来源只留一个一级 ✓：标题只在"还没有标题"时补 ✓（不覆盖用户改过的 ✓） */
+function upsertGroup(bucket, input) {
+	const key = questionGroupKey(input.source);
+	const existing = bucket.groups.find((group) => group.key === key);
+	if (existing !== void 0) {
+		if (existing.title === "" && input.title !== "") existing.title = input.title;
+		return existing.id;
+	}
+	const group = {
+		id: `grp-${randomUUID()}`,
+		key,
+		title: input.title,
+		processed: false,
+		source: input.source
+	};
+	bucket.groups.push(group);
+	return group.id;
 }
 async function changeQuestions(root, nodeId, change) {
 	return withLibraryWrite(root, async () => {
 		if (!(await readNodeFast(root, nodeId)).ok) throw new Error("没有找到这个知识点");
 		const nodes = await readQuestionIndex(root);
-		const entries = nodes[nodeId] ?? [];
-		let next;
+		const bucket = nodes[nodeId] ?? {
+			groups: [],
+			questions: []
+		};
 		if (change.kind === "add") {
-			if (entries.some((item) => item.id === change.item.id)) return entries;
-			next = [change.item, ...entries];
-		} else {
-			const index = entries.findIndex((item) => item.id === change.id);
-			if (index < 0 || change.kind === "process" && entries[index].processed === change.processed) return entries;
-			next = [...entries];
-			if (change.kind === "delete") next.splice(index, 1);
-			else next[index] = {
-				...entries[index],
+			if (bucket.questions.some((item) => item.id === change.item.id)) return present(root, bucket);
+			const groupId = change.group === void 0 ? void 0 : upsertGroup(bucket, change.group);
+			bucket.questions = [{
+				...change.item,
+				...groupId === void 0 ? {} : { groupId }
+			}, ...bucket.questions];
+		} else if (change.kind === "process") {
+			const index = bucket.questions.findIndex((item) => item.id === change.id);
+			if (index < 0 || bucket.questions[index].processed === change.processed) return present(root, bucket);
+			bucket.questions = bucket.questions.map((item, at) => at === index ? {
+				...item,
 				processed: change.processed
-			};
+			} : item);
+		} else if (change.kind === "process-group") {
+			const index = bucket.groups.findIndex((group) => group.id === change.id);
+			if (index < 0 || bucket.groups[index].processed === change.processed) return present(root, bucket);
+			bucket.groups = bucket.groups.map((group, at) => at === index ? {
+				...group,
+				processed: change.processed
+			} : group);
+		} else if (change.kind === "delete") {
+			if (!bucket.questions.some((item) => item.id === change.id)) return present(root, bucket);
+			bucket.questions = bucket.questions.filter((item) => item.id !== change.id);
+		} else {
+			const removed = bucket.groups.find((group) => group.id === change.id);
+			if (removed === void 0) return present(root, bucket);
+			bucket.groups = bucket.groups.filter((group) => group.id !== removed.id);
+			bucket.questions = bucket.questions.filter((item) => item.groupId !== removed.id);
 		}
-		if (next.length) nodes[nodeId] = next;
+		if (bucket.groups.length > 0 || bucket.questions.length > 0) nodes[nodeId] = bucket;
 		else delete nodes[nodeId];
 		await writeQuestionIndex(root, nodes);
-		return next;
+		return present(root, nodes[nodeId]);
 	});
 }
 //#endregion
@@ -7146,7 +7444,7 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			};
 		}
 	}
-	if (record.kind === "list-node-questions" || record.kind === "add-node-question" || record.kind === "set-node-question-processed" || record.kind === "delete-node-question") {
+	if (record.kind === "list-node-questions" || record.kind === "add-node-question" || record.kind === "set-node-question-processed" || record.kind === "delete-node-question" || record.kind === "set-node-question-group-processed" || record.kind === "delete-node-question-group") {
 		const root = typeof record.root === "string" && record.root.trim() ? record.root : void 0;
 		const sessionId = typeof record.sessionId === "string" && record.sessionId.trim() ? record.sessionId : void 0;
 		const fail = (code, message) => ({
@@ -7166,6 +7464,15 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 		});
 		if (!resolved.root) return fail("library_unavailable", "找不到知识库");
 		const nodeId = typeof record.nodeId === "string" ? record.nodeId.trim() : "";
+		/** 统一返回两级列表 ✓（一级 `groups` + 二级 `questions` ✓） */
+		const listed = (value) => ({
+			status: 200,
+			body: {
+				ok: true,
+				questions: value.questions,
+				groups: value.groups
+			}
+		});
 		try {
 			if (record.kind === "list-node-questions") {
 				if (!nodeId && sessionId) {
@@ -7187,26 +7494,20 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 					};
 				}
 				if (!nodeId) return fail("bad_body", "缺少节点");
-				const questions = await listQuestions(resolved.root, nodeId);
+				const list = await listQuestions(resolved.root, nodeId);
 				if (record.questionId !== void 0) {
-					const source = questions.find((item) => item.id === record.questionId)?.source;
+					const source = list.questions.find((item) => item.id === record.questionId)?.source;
 					const scope = source?.kind === "file" ? await resolveRequestedRoot(ctx, config, { sessionId: source.sessionId }) : void 0;
 					if (!scope?.root || !scope.cwd || libraryKey(scope.root) !== libraryKey(resolved.root) || source?.kind !== "file" || !await questionFileSource({
 						...source,
 						absolutePath: resolve(scope.cwd, source.path)
 					}, scope.cwd).catch(() => void 0)) return fail("bad_source", "来源文件已移动或无法访问");
 				}
-				return {
-					status: 200,
-					body: {
-						ok: true,
-						questions
-					}
-				};
+				return listed(list);
 			}
-			const id = typeof record.questionId === "string" ? record.questionId : "";
-			if (!nodeId || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) return fail("bad_body", "疑问标识无效");
 			if (record.kind === "add-node-question") {
+				const id = typeof record.questionId === "string" ? record.questionId : "";
+				if (!nodeId || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) return fail("bad_body", "疑问标识无效");
 				const title = typeof record.title === "string" ? record.title.trim() : "";
 				if (!title || title.length > 120 || /[\r\n\0]/.test(title)) return fail("bad_body", "请输入 1 到 120 字的知识点名称");
 				let source = readQuestionSource(record.source);
@@ -7219,37 +7520,69 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 					}
 					if (!source || source.kind === "note" && source.nodeId !== nodeId) return fail("bad_source", "找不到来源，或来源无法访问");
 				}
-				return {
-					status: 200,
-					body: {
-						ok: true,
-						questions: await changeQuestions(resolved.root, nodeId, {
-							kind: "add",
-							item: {
-								id,
-								title,
-								processed: false,
-								...source ? { source } : {}
-							}
-						})
+				let group;
+				if (record.group !== void 0) {
+					const raw = record.group;
+					if (!raw || typeof raw !== "object") return fail("bad_body", "一级信息不合法");
+					const groupTitle = typeof raw.title === "string" ? raw.title.trim() : "";
+					if (groupTitle.length > 120 || /[\r\n\0]/.test(groupTitle)) return fail("bad_body", "一级标题不合法");
+					const input = raw.source;
+					if (!input || input.kind !== "chat" && input.kind !== "note" && input.kind !== "file") return fail("bad_source", "一级来源不合法");
+					let groupSource;
+					if (input.kind === "note") {
+						const target = typeof input.nodeId === "string" ? input.nodeId.trim() : "";
+						if (!target || !(await readNodeFast(resolved.root, target)).ok) return fail("bad_source", "一级来源的笔记不在这个知识库里");
+						groupSource = readQuestionGroupSource({
+							kind: "note",
+							nodeId: target
+						});
+					} else {
+						const sourceScope = typeof input.sessionId === "string" && input.sessionId ? await resolveRequestedRoot(ctx, config, { sessionId: input.sessionId }) : void 0;
+						if (!sourceScope?.root || libraryKey(sourceScope.root) !== libraryKey(resolved.root)) return fail("bad_source", "一级来源不在当前知识库的工作区");
+						if (input.kind === "chat") groupSource = readQuestionGroupSource(input);
+						else groupSource = sourceScope.cwd ? await questionGroupFileSource(input, sourceScope.cwd).catch(() => void 0) : void 0;
 					}
-				};
-			}
-			if (record.kind === "set-node-question-processed" && typeof record.processed !== "boolean") return fail("bad_body", "疑问勾选状态无效");
-			return {
-				status: 200,
-				body: {
-					ok: true,
-					questions: await changeQuestions(resolved.root, nodeId, record.kind === "delete-node-question" ? {
-						kind: "delete",
-						id
-					} : {
-						kind: "process",
-						id,
-						processed: record.processed === true
-					})
+					if (!groupSource) return fail("bad_source", "一级来源不合法或无法访问");
+					group = {
+						title: groupTitle,
+						source: groupSource
+					};
 				}
-			};
+				return listed(await changeQuestions(resolved.root, nodeId, {
+					kind: "add",
+					item: {
+						id,
+						title,
+						processed: false,
+						...source ? { source } : {}
+					},
+					...group ? { group } : {}
+				}));
+			}
+			const groupId = typeof record.groupId === "string" ? record.groupId.trim() : "";
+			if (record.kind === "set-node-question-group-processed" || record.kind === "delete-node-question-group") {
+				if (!nodeId || !/^[a-zA-Z0-9_-]{1,120}$/.test(groupId)) return fail("bad_body", "一级标识无效");
+				if (record.kind === "set-node-question-group-processed" && typeof record.processed !== "boolean") return fail("bad_body", "一级勾选状态无效");
+				return listed(await changeQuestions(resolved.root, nodeId, record.kind === "delete-node-question-group" ? {
+					kind: "delete-group",
+					id: groupId
+				} : {
+					kind: "process-group",
+					id: groupId,
+					processed: record.processed === true
+				}));
+			}
+			const id = typeof record.questionId === "string" ? record.questionId : "";
+			if (!nodeId || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) return fail("bad_body", "疑问标识无效");
+			if (record.kind === "set-node-question-processed" && typeof record.processed !== "boolean") return fail("bad_body", "疑问勾选状态无效");
+			return listed(await changeQuestions(resolved.root, nodeId, record.kind === "delete-node-question" ? {
+				kind: "delete",
+				id
+			} : {
+				kind: "process",
+				id,
+				processed: record.processed === true
+			}));
 		} catch (error) {
 			return fail("node_questions_failed", error instanceof Error ? error.message : String(error));
 		}

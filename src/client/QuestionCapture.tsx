@@ -1,24 +1,31 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import type { NodeQuestion, QuestionSourceInput } from "../shared/node-questions.ts";
+import type { NodeQuestionList, QuestionGroupSourceInput, QuestionSourceInput } from "../shared/node-questions.ts";
 import { makeTranslator } from "./card-model.ts";
 import { fileQuestionSelection, questionNotice } from "./question-navigation.ts";
 import { openEditorNode } from "./open-editor.ts";
 import { libraryKeyOf } from "./view-cache.ts";
 import {
   normalizedQuestionText, notifyQuestionsChanged, postQuestion,
-  QUESTION_ZH, questionSourceLabel, type QuestionContext,
+  QUESTION_ZH, questionGroupSourceLabel, questionSourceLabel, type QuestionContext,
 } from "./node-questions-client.ts";
 
-export function QuestionCapture({ source, title: initial, t: locale, onClose }: {
+export function QuestionCapture({ source, title: initial, group, t: locale, onClose }: {
   source: Exclude<QuestionSourceInput, { kind: "note" }>;
   title: string;
+  /**
+   * 一级（来源上下文）✓（2026-11-30 两级疑问）：
+   * 从对话记疑问时是**该轮用户提问** ✓；从工作区文档记疑问时是**文件名** ✓。
+   * 标题默认自动生成，这里可以改 ✓。
+   */
+  group?: { title: string; source: QuestionGroupSourceInput } | undefined;
   t?: unknown;
   onClose(): void;
 }): ReactNode {
   const t = useMemo(() => makeTranslator(locale, QUESTION_ZH), [locale]);
   const [context, setContext] = useState<QuestionContext>();
   const [title, setTitle] = useState(() => normalizedQuestionText(initial).slice(0, 120));
+  const [groupTitle, setGroupTitle] = useState(() => (group?.title ?? "").slice(0, 120));
   const [nodeId, setNodeId] = useState("");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
@@ -82,8 +89,9 @@ export function QuestionCapture({ source, title: initial, t: locale, onClose }: 
       setBusy(true);
       setError("");
       requestId.current ||= crypto.randomUUID();
-      void postQuestion<NodeQuestion[]>({ root: context.root, sessionId }, {
+      void postQuestion<NodeQuestionList>({ root: context.root, sessionId }, {
         kind: "add-node-question", nodeId, questionId: requestId.current, title: title.trim(), source,
+        ...(group === undefined ? {} : { group: { title: groupTitle.trim(), source: group.source } }),
       }).then(() => {
         notifyQuestionsChanged(context.root, nodeId);
         questionNotice(t("questionRecorded"));
@@ -96,6 +104,12 @@ export function QuestionCapture({ source, title: initial, t: locale, onClose }: 
         ? " · " + source.absolutePath.split(/[\\/]/).at(-1) : ""}</small>
       <label>{t("questionTitle")}<input autoFocus required maxLength={120} value={title} disabled={busy}
         onChange={(event) => setTitle(event.target.value)} /></label>
+      {group === undefined ? null : <>
+        <label>{t("questionParentTitle")} · {t(questionGroupSourceLabel(group.source))}
+          <input maxLength={120} value={groupTitle} disabled={busy} placeholder={t("questionTurnUntitled")}
+            onChange={(event) => setGroupTitle(event.target.value)} /></label>
+        <small>{t("questionParentHint")}</small>
+      </>}
       {context ? <>
         <input aria-label={t("questionSearchNodes")} placeholder={t("questionSearchNodes")} value={query} disabled={busy}
           onChange={(event) => setQuery(event.target.value)} />
@@ -119,7 +133,10 @@ export function QuestionDocumentAction({ absolutePath, sessionId, t: locale }: {
   sessionId?: string;
   t?: unknown;
 }): ReactNode {
-  const [capture, setCapture] = useState<{ title: string; source: { kind: "file"; sessionId: string; absolutePath: string; line?: number } }>();
+  const [capture, setCapture] = useState<{
+    title: string;
+    source: { kind: "file"; sessionId: string; absolutePath: string; line?: number };
+  }>();
   const t = useMemo(() => makeTranslator(locale, QUESTION_ZH), [locale]);
   if (!absolutePath || !sessionId) return null;
   return <>
@@ -133,6 +150,9 @@ export function QuestionDocumentAction({ absolutePath, sessionId, t: locale }: {
           source: { kind: "file", absolutePath, sessionId, ...(line === undefined ? {} : { line }) },
         });
       }}>{t("questionCapture")}</button>
-    {capture ? <QuestionCapture source={capture.source} title={capture.title} t={locale} onClose={() => setCapture(undefined)} /> : null}
+    {capture ? <QuestionCapture source={capture.source} title={capture.title} t={locale}
+      /* 一级 = 这份工作区文档 ✓（标题默认文件名，可改 ✓） */
+      group={{ title: absolutePath.split(/[\\/]/).at(-1) ?? "", source: { kind: "file", sessionId, absolutePath } }}
+      onClose={() => setCapture(undefined)} /> : null}
   </>;
 }

@@ -148,7 +148,7 @@ describe("八语言词典", () => {
     }
   });
 
-  it("**新增的 8 语言专属键**每门都在 ✓（划词浮条 / 提案面板 / 编辑器提示 / 图片错误）", () => {
+  it("**新增的 8 语言专属键**每门都在 ✓（划词浮条 / 提案面板 / 编辑器提示 / 图片错误 / 两级疑问）", () => {
     for (const key of [
       "selMulti", "selSelected", "selDone", "selRecommended", "selSearchHint", "selSearching",
       "selConfirm", "selAdded", "selFailed", "selSearchLabel", "panelDescription",
@@ -157,6 +157,9 @@ describe("八语言词典", () => {
       "unsupportedLatexFence", "unsupportedRawHtml", "unsupportedDirective", "unsupportedTemplate",
       "unsupportedFootnoteDef", "unsupportedFootnoteRef", "unsupportedRefLink", "unsupportedLatexMacro",
       "imageTooLarge", "imageNotImage",
+      "questionGroupTurn", "questionGroupNote", "questionGroupFile", "questionGroupProgress",
+      "questionGroupProcessedTurn", "questionReviewTurn", "questionUngrouped", "questionGroupEmpty",
+      "questionGroupDelete", "questionGroupDeleteMessage", "questionParentTitle", "questionParentHint",
     ]) {
       for (const id of LOCALE_IDS) assert.ok(key in DICTS[id], `${id}: 缺键 ${key} ✗`);
     }

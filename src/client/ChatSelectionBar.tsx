@@ -36,8 +36,8 @@ import {
 import { notifyLibraryChanged, readCurrentContext, readLastWorkspacePath, readNodeTitle } from "./current-context.ts";
 import { QuestionCapture } from "./QuestionCapture.tsx";
 import { QUESTION_ZH } from "./node-questions-client.ts";
-import { chatQuestionSource } from "./question-navigation.ts";
-import type { ChatQuestionSource } from "../shared/node-questions.ts";
+import { chatQuestionSource, chatTurnGroup } from "./question-navigation.ts";
+import type { ChatQuestionSource, QuestionGroupSourceInput } from "../shared/node-questions.ts";
 
 /** 浮条当前的落点与所属浮层（`host` = 宿主的划词浮层；`null` = 自己定位 ✓） */
 interface SelectionBarState {
@@ -46,6 +46,8 @@ interface SelectionBarState {
   text: string;
   host: HTMLElement | null;
   questionSource?: ChatQuestionSource;
+  /** 一级（对话轮次）草稿 ✓：标题 = 该轮用户提问摘录 ✓（2026-11-30 两级疑问 ✓） */
+  turnGroup?: { title: string; source: QuestionGroupSourceInput };
 }
 
 export interface ChatSelectionBarProps {
@@ -500,7 +502,11 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
    */
   const barHostRef = useRef<HTMLElement | null>(null);
   barHostRef.current = bar?.host ?? null;
-  const [questionCapture, setQuestionCapture] = useState<{ source: ChatQuestionSource; title: string }>();
+  const [questionCapture, setQuestionCapture] = useState<{
+    source: ChatQuestionSource;
+    title: string;
+    group?: { title: string; source: QuestionGroupSourceInput };
+  }>();
   /**
    * 弹窗当前是哪种动作（用户要求 2026-09：**两层弹窗合并成一层** ✓）。
    *
@@ -1324,8 +1330,15 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
        */
       const showBar = (host: HTMLElement | null): void => {
         if (gateAllowedRef.current !== true) return;
-        const questionSource = chatQuestionSource(window.getSelection());
-        setBar({ x: info.x, y: info.y, text: info.text, host, ...(questionSource ? { questionSource } : {}) });
+        const selection = window.getSelection();
+        const questionSource = chatQuestionSource(selection);
+        /* 一级（这一轮的提问）✓：记疑问时自动带上；标题 = 用户消息正文，弹窗里还能改 ✓ */
+        const turnGroup = chatTurnGroup(selection);
+        setBar({
+          x: info.x, y: info.y, text: info.text, host,
+          ...(questionSource ? { questionSource } : {}),
+          ...(turnGroup ? { turnGroup } : {}),
+        });
         setNote(null);
         report("bar-shown", { chars: info.text.length, host: host !== null });
       };
@@ -1783,14 +1796,14 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
           {bar.questionSource ? <button type="button" className="kn-sel-action"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
-              if (bar.questionSource) setQuestionCapture({ source: bar.questionSource, title: bar.text });
+              if (bar.questionSource) setQuestionCapture({ source: bar.questionSource, title: bar.text, ...(bar.turnGroup ? { group: bar.turnGroup } : {}) });
               setBar(null);
             }}>{tr("questionCapture")}</button> : null}
         </div>,
         bar.host ?? document.body,
       )}
       {questionCapture ? <QuestionCapture source={questionCapture.source} title={questionCapture.title}
-        t={props.t} onClose={() => setQuestionCapture(undefined)} /> : null}
+        group={questionCapture.group} t={props.t} onClose={() => setQuestionCapture(undefined)} /> : null}
 
       {/*
         * **收集知识点弹窗**（浮条点开后出现）：形态按设计稿 `knowledgenet-multiselect-design.html` ✓

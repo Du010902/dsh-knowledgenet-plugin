@@ -14,13 +14,23 @@ window.mountQuestions = () => {
    * （用户实测：两边对不上时默认归属节点退成"对话所属节点" ✗）。
    */
   window.plugin.rememberOpenEditor('id:lib-1', 'node-a');
+  const groups = [
+    {
+      id: 'g-chat', key: 'turn:history:old', title: 'Why does attention scale?', processed: false,
+      source: { kind: 'chat', sessionId: 'history', messageKey: 'old' },
+    },
+    {
+      id: 'g-note', key: 'note:node-a', title: 'Attention', processed: true,
+      source: { kind: 'note', nodeId: 'node-a' },
+    },
+  ];
   const questions = [
-    { id: 'chat', title: 'Historical chat', processed: false, source: { kind: 'chat', sessionId: 'history', messageKey: 'old', seq: 12, excerpt: 'key phrase', offset: 10 } },
-    { id: 'legacy', title: 'Legacy term', processed: false, source: { kind: 'chat', sessionId: 'history', messageKey: 'old' } },
-    { id: 'ambiguous', title: 'key phrase', processed: false, source: { kind: 'chat', sessionId: 'history', messageKey: 'old' } },
-    { id: 'gone', title: 'Missing message', processed: false, source: { kind: 'chat', sessionId: 'history', messageKey: 'gone' } },
-    { id: 'note', title: 'Note source', processed: false, source: { kind: 'note', nodeId: 'node-a', block: 0, excerpt: 'Attention scaling' } },
-    { id: 'changed', title: 'Changed passage', processed: false, source: { kind: 'note', nodeId: 'node-a', block: 0, excerpt: 'not present' } },
+    { id: 'chat', title: 'Historical chat', processed: false, groupId: 'g-chat', source: { kind: 'chat', sessionId: 'history', messageKey: 'old', seq: 12, excerpt: 'key phrase', offset: 10 } },
+    { id: 'legacy', title: 'Legacy term', processed: false, groupId: 'g-chat', source: { kind: 'chat', sessionId: 'history', messageKey: 'old' } },
+    { id: 'ambiguous', title: 'key phrase', processed: false, groupId: 'g-chat', source: { kind: 'chat', sessionId: 'history', messageKey: 'old' } },
+    { id: 'gone', title: 'Missing message', processed: false, groupId: 'g-chat', source: { kind: 'chat', sessionId: 'history', messageKey: 'gone' } },
+    { id: 'note', title: 'Note source', processed: false, groupId: 'g-note', source: { kind: 'note', nodeId: 'node-a', block: 0, excerpt: 'Attention scaling' } },
+    { id: 'changed', title: 'Changed passage', processed: false, groupId: 'g-note', source: { kind: 'note', nodeId: 'node-a', block: 0, excerpt: 'not present' } },
   ];
   const base = { id: 'node-a', title: 'Attention', aliases: [] };
   const prerequisite = { id: 'node-b', title: 'Manual topic', aliases: [] };
@@ -67,7 +77,7 @@ window.mountQuestions = () => {
       body.libraryId = 'lib-1';
       body.nodes = [base, prerequisite];
       body.ownerNodeId = prerequisite.id;
-    } else if (request.kind === 'list-node-questions') body.questions = questions;
+    } else if (request.kind === 'list-node-questions') { body.questions = questions; body.groups = groups; }
     if (request.kind === 'list-node-questions' && request.questionId && window.questionChecks.fileMoved) {
       body = { ok: false, error: { message: '来源文件已移动或无法访问' } };
     }
@@ -77,14 +87,32 @@ window.mountQuestions = () => {
         : request.source;
       questions.unshift({ id: request.questionId, title: request.title, processed: false, source });
       body.questions = questions;
+      body.groups = groups;
     }
     if (request.kind === 'set-node-question-processed') {
       questions.find(item => item.id === request.questionId).processed = request.processed;
       body.questions = questions;
+      body.groups = groups;
+    }
+    if (request.kind === 'set-node-question-group-processed') {
+      groups.find(item => item.id === request.groupId).processed = request.processed;
+      body.questions = questions;
+      body.groups = groups;
     }
     if (request.kind === 'delete-node-question') {
       questions.splice(questions.findIndex(item => item.id === request.questionId), 1);
       body.questions = questions;
+      body.groups = groups;
+    }
+    if (request.kind === 'delete-node-question-group') {
+      const removed = groups.find(item => item.id === request.groupId);
+      for (let index = questions.length - 1; index >= 0; index -= 1) {
+        if (questions[index].groupId === request.groupId) questions.splice(index, 1);
+      }
+      groups.splice(groups.findIndex(item => item.id === request.groupId), 1);
+      window.questionChecks.removedGroup = removed?.id;
+      body.questions = questions;
+      body.groups = groups;
     }
     return { ok: true, json: async () => JSON.parse(JSON.stringify(body)) };
   };
@@ -154,6 +182,32 @@ test("question panel, source navigation, and prerequisite promotion in the built
     const pane = editor.getByRole("region", { name: "学习疑问" });
     const layout = () => editor.locator(".kn-editor-content").evaluate((element) => getComputedStyle(element).flexDirection);
     assert.equal(await layout(), "row");
+
+    /*
+     * **两级疑问**（用户 2026-11-30）：一级 = 来源上下文（这一轮的提问 / 笔记 / 文档），
+     * 二级 = 具体疑问 ✓。这里用 mock 的一个"对话轮次"一级 + 一个"笔记"一级验证面板行为 ✓：
+     * - 一级显示进度 ✓；
+     * - **子疑问全部处理完 ⇒ 一级仍不自动完成，而是提示回去把整段回复再理解一遍** ✓（用户痛点 ✓）；
+     * - 一级可以折叠 / 展开 ✓。
+     */
+    const chatGroupTitle = pane.getByRole("button", { name: "Why does attention scale?", exact: true });
+    await chatGroupTitle.waitFor();
+    assert.equal(await pane.locator(".kn-question-group-progress").first().innerText(), "0/4", "一级要有进度 ✓");
+    for (const title of ["Historical chat", "Legacy term", "key phrase", "Missing message"]) {
+      await pane.getByRole("checkbox", { name: "已处理 · " + title }).check();
+    }
+    const nudge = pane.locator(".kn-question-nudge");
+    await nudge.waitFor();
+    assert.match(await nudge.innerText(), /回去把整段回复再理解一遍/);
+    const groupCheck = pane.getByRole("checkbox", { name: "整段回复已理解 · Why does attention scale?" });
+    assert.equal(await groupCheck.isChecked(), false, "子疑问清零 ≠ 整段回复已理解 ✓（这正是要提醒用户的那件事 ✓）");
+    await groupCheck.check();
+    await nudge.waitFor({ state: "detached" });
+    await pane.getByRole("button", { name: "收起「Why does attention scale?」" }).click();
+    assert.equal(await pane.getByRole("checkbox", { name: "已处理 · Historical chat" }).count(), 0, "收起后子行不显示 ✓");
+    await pane.getByRole("button", { name: "展开「Why does attention scale?」" }).click();
+    await pane.getByRole("checkbox", { name: "已处理 · Historical chat" }).waitFor();
+
     await page.locator("#app").evaluate((element) => { element.style.width = "520px"; });
     assert.equal(await layout(), "column");
     await pane.getByRole("button", { name: "记一条" }).click();
@@ -189,6 +243,8 @@ test("question panel, source navigation, and prerequisite promotion in the built
     await actions("From node note").waitFor();
     const noteCapture = await page.evaluate(() => window.questionChecks.requests.find((request) => request.title === "From node note"));
     assert.deepEqual(noteCapture.source, { kind: "note", nodeId: "node-a", excerpt: "Attention scaling", block: 0 });
+    /* 从笔记划词记疑问 ⇒ 一级 = 这篇笔记 ✓（标题默认笔记名，可改 ✓） */
+    assert.deepEqual(noteCapture.group, { title: "Attention", source: { kind: "note", nodeId: "node-a" } });
     await locate("Note source");
     await page.waitForFunction(() => window.questionChecks.scrolls.includes("Attention scaling"));
     await locate("Changed passage");
@@ -239,11 +295,18 @@ test("question panel, source navigation, and prerequisite promotion in the built
     const chatOwner = chatCapture.getByRole("combobox", { name: "归属节点" });
     await chatOwner.waitFor();
     assert.equal(await chatOwner.inputValue(), "node-a", "划词加疑问的默认归属节点必须是**当前打开的节点**（不是对话所属节点 ✗）");
+    /* 从对话划词记疑问 ⇒ 弹窗里带着一级标题（这一轮的提问）✓；拿不到用户提问时给占位 ✓ */
+    assert.equal(await chatCapture.getByRole("textbox", { name: /一级标题/ }).getAttribute("placeholder"), "未命名提问");
     await chatCapture.getByRole("button", { name: "添加", exact: true }).click();
     await chatCapture.waitFor({ state: "detached" });
     await actions("Current chat excerpt").waitFor();
     const chatRequest = await page.evaluate(() => window.questionChecks.requests.find((request) => request.title === "Current chat excerpt"));
     assert.deepEqual(chatRequest.source, { kind: "chat", sessionId: "current", messageKey: "current-message", seq: 42, excerpt: "Current chat excerpt", offset: 0 });
+    /*
+     * 一级 = 这一轮的提问 ✓：测试 DOM 里没有 `data-chat-turn` / 用户消息行 ⇒
+     * 一级来源退成**选中的那条消息** ✓、标题留空（面板显示"未命名提问" ✓）。
+     */
+    assert.deepEqual(chatRequest.group, { title: "", source: { kind: "chat", sessionId: "current", messageKey: "current-message", seq: 42 } });
 
     /*
      * 第二种形状（**兜底** ✓）：面板手上还没有 `libraryId`（例如宿主半是旧版 —— 只刷新页面时 ✓）
@@ -264,8 +327,15 @@ test("question panel, source navigation, and prerequisite promotion in the built
     const dialog = page.getByRole("dialog", { name: "记为疑问" });
     assert.equal(await dialog.getByRole("combobox", { name: "归属节点" }).inputValue(), "node-a",
       "面板用 root 键记、问句上下文用 libraryId ⇒ 必须按 root 兜回来（仍是当前打开的节点 ✓）");
+    /* 一级 = 这份工作区文档 ✓（标题默认文件名 ✓；表单里可以改 ✓） */
+    assert.equal(await dialog.getByRole("textbox", { name: /一级标题/ }).inputValue(), "report notes.txt");
     await dialog.getByRole("button", { name: "添加", exact: true }).click();
     await dialog.waitFor({ state: "detached" });
+    const fileRequest = await page.evaluate(() => window.questionChecks.requests.find((request) => request.title === "Workspace source"));
+    assert.deepEqual(fileRequest.group, {
+      title: "report notes.txt",
+      source: { kind: "file", sessionId: "current", absolutePath: "D:/workspace/report notes.txt" },
+    });
     await locate("Workspace source");
     const file = await page.evaluate(() => window.questionChecks.openResources.at(-1));
     assert.deepEqual(file, { address: "dsh-resource://file/session/current/report%20notes.txt", options: { params: { line: 9 } } });

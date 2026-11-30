@@ -1,4 +1,4 @@
-import type { ChatQuestionSource, FileQuestionSource } from "../shared/node-questions.ts";
+import type { ChatQuestionSource, FileQuestionSource, QuestionGroupSourceInput } from "../shared/node-questions.ts";
 
 interface SessionBinding { session: { loadThrough?(seq: number): Promise<void> } }
 interface SessionReference {
@@ -41,6 +41,19 @@ function elementOf(node: Node | null | undefined): Element | null {
   return node instanceof Element ? node : node?.parentElement ?? null;
 }
 
+/** 一条消息在会话里的起始 seq ✓（locate 时用来把那段历史加载出来 ✓）；拿不到 ⇒ `undefined` ✓。 */
+function messageSeq(sessionId: string, messageKey: string): number | undefined {
+  try {
+    const { sessions, uiConversation } = services();
+    const binding = sessions?.binding?.(sessionId);
+    const node = binding && uiConversation?.binding(binding).target("chat").getSnapshot()?.nodes.get(messageKey);
+    return node?.location?.turn?.start?.seq ?? node?.anchorSeq;
+  } catch {
+    /* The message key still locates rows already in the loaded window. */
+    return undefined;
+  }
+}
+
 export function chatQuestionSource(selection: Selection | null): ChatQuestionSource | undefined {
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
   const range = selection.getRangeAt(0);
@@ -55,14 +68,60 @@ export function chatQuestionSource(selection: Selection | null): ChatQuestionSou
   before.selectNodeContents(row);
   before.setEnd(range.startContainer, range.startOffset);
   const offset = before.toString().length + selected.length - selected.trimStart().length;
-  let seq: number | undefined;
-  try {
-    const { sessions, uiConversation } = services();
-    const binding = sessions?.binding?.(sessionId);
-    const node = binding && uiConversation?.binding(binding).target("chat").getSnapshot()?.nodes.get(messageKey);
-    seq = node?.location?.turn?.start?.seq ?? node?.anchorSeq;
-  } catch { /* The message key still locates rows already in the loaded window. */ }
+  const seq = messageSeq(sessionId, messageKey);
   return { kind: "chat", sessionId, messageKey, excerpt, offset, ...(seq === undefined ? {} : { seq }) };
+}
+
+/** 一级（对话轮次）的草稿 ✓：标题 = 该轮用户提问摘录，来源 = 那条用户消息 ✓。 */
+export interface ChatTurnGroupDraft {
+  title: string;
+  source: QuestionGroupSourceInput;
+}
+
+/** 用户消息的正文 ✓：优先取消息内容容器（不带"复制 / 编辑"这类按钮文字 ✓），退回整行文本 ✓。 */
+function userPromptText(row: HTMLElement): string {
+  const content = row.querySelector('[data-slot="conversation.chat.user.content"]');
+  const text = (content ?? row).textContent ?? "";
+  return text.replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
+/** 在一轮里找用户提问那一行 ✓（已经选中的就是用户消息时直接用 ✓）。 */
+function userRowOfTurn(scope: ParentNode, row: HTMLElement): HTMLElement | undefined {
+  if (row.getAttribute("data-chat-flow-kind") === "user") return row;
+  const turn = row.getAttribute("data-chat-turn");
+  if (turn === null || turn === "") return undefined;
+  const candidates = Array.from(scope.querySelectorAll<HTMLElement>(
+    `[data-chat-flow-kind="user"][data-chat-turn="${CSS.escape(turn)}"]`,
+  ));
+  /* 只挑渲染出来的那一条（折叠 / 虚拟化留下的空壳不算 ✓） */
+  return candidates.find((item) => item.getClientRects().length > 0) ?? candidates[0];
+}
+
+/**
+ * 从一次划词算出**一级（对话轮次）** ✓（用户 2026-11-30 要求的两级疑问 ✓）。
+ *
+ * - 选中的是回复 ⇒ 一级 = 该轮**用户提问**（标题取用户消息正文 ✓）；
+ * - 选中的是用户自己的消息 ⇒ 一级 = 那条消息本身 ✓；
+ * - 找不到用户消息（折叠 / 只加载了半轮）⇒ 一级 = 选中的那条消息 ✓，标题留空（面板显示"未命名提问" ✓）。
+ * @param selection - 当前选区 ✓。
+ * @returns 一级草稿；不在对话消息里 ⇒ `undefined` ✓（不弹一级 ✓）。
+ */
+export function chatTurnGroup(selection: Selection | null): ChatTurnGroupDraft | undefined {
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return undefined;
+  const range = selection.getRangeAt(0);
+  const row = elementOf(range.startContainer)?.closest<HTMLElement>("[data-chat-node-key]");
+  const sessionId = row?.closest("[data-conversation-session]")?.getAttribute("data-conversation-session");
+  const fallbackKey = row?.getAttribute("data-chat-node-key");
+  if (!row || !sessionId || !fallbackKey) return undefined;
+  const scope = row.closest("[data-conversation-session]") ?? document;
+  const userRow = userRowOfTurn(scope, row);
+  const messageKey = userRow?.getAttribute("data-chat-node-key") ?? fallbackKey;
+  const title = userRow === undefined ? "" : userPromptText(userRow);
+  const seq = messageSeq(sessionId, messageKey);
+  return {
+    title,
+    source: { kind: "chat", sessionId, messageKey, ...(seq === undefined ? {} : { seq }) },
+  };
 }
 
 export function questionNotice(message: string): void {

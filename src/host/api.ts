@@ -1,7 +1,7 @@
 import { listNodeConversations, recordNodeConversation } from "./node-conversations.ts";
 import { conversationOwners, readConversationIndex } from "./node-conversation-file.ts";
-import { changeQuestions, listQuestions, questionFileSource } from "./node-questions.ts";
-import { readQuestionSource } from "../shared/node-questions.ts";
+import { changeQuestions, listQuestions, questionFileSource, questionGroupFileSource } from "./node-questions.ts";
+import { readQuestionGroupSource, readQuestionSource, type QuestionGroupSource } from "../shared/node-questions.ts";
 import { LearningState, libraryKey } from "./learning-state.ts";
 import { resolveLearningConfig } from "./learning-config.ts";
 import { dirname, basename, join, resolve } from "node:path";
@@ -584,7 +584,8 @@ export async function handleApiRequest(
     } catch (error) { return { status: 200, body: { ok: false, error: { code: "conversation_index_failed", message: error instanceof Error ? error.message : String(error) } } }; }
   }
   if (record.kind === "list-node-questions" || record.kind === "add-node-question"
-    || record.kind === "set-node-question-processed" || record.kind === "delete-node-question") {
+    || record.kind === "set-node-question-processed" || record.kind === "delete-node-question"
+    || record.kind === "set-node-question-group-processed" || record.kind === "delete-node-question-group") {
     const root = typeof record.root === "string" && record.root.trim() ? record.root : undefined;
     const sessionId = typeof record.sessionId === "string" && record.sessionId.trim() ? record.sessionId : undefined;
     const fail = (code: string, message: string) => ({ status: 200, body: { ok: false, error: { code, message } } });
@@ -592,6 +593,10 @@ export async function handleApiRequest(
     const resolved = await resolveRequestedRoot(ctx, config, { root, sessionId });
     if (!resolved.root) return fail("library_unavailable", "找不到知识库");
     const nodeId = typeof record.nodeId === "string" ? record.nodeId.trim() : "";
+    /** 统一返回两级列表 ✓（一级 `groups` + 二级 `questions` ✓） */
+    const listed = (value: { groups: unknown[]; questions: unknown[] }) => ({
+      status: 200, body: { ok: true, questions: value.questions, groups: value.groups },
+    });
     try {
       if (record.kind === "list-node-questions") {
         if (!nodeId && sessionId) {
@@ -601,20 +606,20 @@ export async function handleApiRequest(
           return { status: 200, body: { ok: true, root: resolved.root, libraryId: library.manifest.libraryId, nodes, ownerNodeId } };
         }
         if (!nodeId) return fail("bad_body", "缺少节点");
-        const questions = await listQuestions(resolved.root, nodeId);
+        const list = await listQuestions(resolved.root, nodeId);
         if (record.questionId !== undefined) {
-          const source = questions.find((item) => item.id === record.questionId)?.source;
+          const source = list.questions.find((item) => item.id === record.questionId)?.source;
           const scope = source?.kind === "file" ? await resolveRequestedRoot(ctx, config, { sessionId: source.sessionId }) : undefined;
           if (!scope?.root || !scope.cwd || libraryKey(scope.root) !== libraryKey(resolved.root) || source?.kind !== "file"
             || !(await questionFileSource({ ...source, absolutePath: resolve(scope.cwd, source.path) }, scope.cwd).catch(() => undefined))) {
             return fail("bad_source", "来源文件已移动或无法访问");
           }
         }
-        return { status: 200, body: { ok: true, questions } };
+        return listed(list);
       }
-      const id = typeof record.questionId === "string" ? record.questionId : "";
-      if (!nodeId || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) return fail("bad_body", "疑问标识无效");
       if (record.kind === "add-node-question") {
+        const id = typeof record.questionId === "string" ? record.questionId : "";
+        if (!nodeId || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) return fail("bad_body", "疑问标识无效");
         const title = typeof record.title === "string" ? record.title.trim() : "";
         if (!title || title.length > 120 || /[\r\n\0]/.test(title)) return fail("bad_body", "请输入 1 到 120 字的知识点名称");
         let source = readQuestionSource(record.source);
@@ -634,17 +639,63 @@ export async function handleApiRequest(
             return fail("bad_source", "找不到来源，或来源无法访问");
           }
         }
-        const questions = await changeQuestions(resolved.root, nodeId, {
-          kind: "add", item: { id, title, processed: false, ...(source ? { source } : {}) },
+        /* 一级（来源上下文）✓：来源必须真的可回跳（同一库的工作区 / 库里存在的节点 ✓） */
+        let group: { title: string; source: QuestionGroupSource } | undefined;
+        if (record.group !== undefined) {
+          const raw = record.group as Record<string, unknown> | null;
+          if (!raw || typeof raw !== "object") return fail("bad_body", "一级信息不合法");
+          const groupTitle = typeof raw.title === "string" ? raw.title.trim() : "";
+          if (groupTitle.length > 120 || /[\r\n\0]/.test(groupTitle)) return fail("bad_body", "一级标题不合法");
+          const input = raw.source as Record<string, unknown> | null;
+          if (!input || (input.kind !== "chat" && input.kind !== "note" && input.kind !== "file")) {
+            return fail("bad_source", "一级来源不合法");
+          }
+          let groupSource: QuestionGroupSource | undefined;
+          if (input.kind === "note") {
+            const target = typeof input.nodeId === "string" ? input.nodeId.trim() : "";
+            if (!target || !(await readNodeFast(resolved.root, target)).ok) {
+              return fail("bad_source", "一级来源的笔记不在这个知识库里");
+            }
+            groupSource = readQuestionGroupSource({ kind: "note", nodeId: target });
+          } else {
+            const sourceScope = typeof input.sessionId === "string" && input.sessionId
+              ? await resolveRequestedRoot(ctx, config, { sessionId: input.sessionId }) : undefined;
+            if (!sourceScope?.root || libraryKey(sourceScope.root) !== libraryKey(resolved.root)) {
+              return fail("bad_source", "一级来源不在当前知识库的工作区");
+            }
+            if (input.kind === "chat") {
+              groupSource = readQuestionGroupSource(input);
+            } else {
+              groupSource = sourceScope.cwd ? await questionGroupFileSource(input, sourceScope.cwd).catch(() => undefined) : undefined;
+            }
+          }
+          if (!groupSource) return fail("bad_source", "一级来源不合法或无法访问");
+          group = { title: groupTitle, source: groupSource };
+        }
+        const list = await changeQuestions(resolved.root, nodeId, {
+          kind: "add", item: { id, title, processed: false, ...(source ? { source } : {}) }, ...(group ? { group } : {}),
         });
-        return { status: 200, body: { ok: true, questions } };
+        return listed(list);
       }
+      const groupId = typeof record.groupId === "string" ? record.groupId.trim() : "";
+      if (record.kind === "set-node-question-group-processed" || record.kind === "delete-node-question-group") {
+        if (!nodeId || !/^[a-zA-Z0-9_-]{1,120}$/.test(groupId)) return fail("bad_body", "一级标识无效");
+        if (record.kind === "set-node-question-group-processed" && typeof record.processed !== "boolean") {
+          return fail("bad_body", "一级勾选状态无效");
+        }
+        const list = await changeQuestions(resolved.root, nodeId, record.kind === "delete-node-question-group"
+          ? { kind: "delete-group", id: groupId }
+          : { kind: "process-group", id: groupId, processed: record.processed === true });
+        return listed(list);
+      }
+      const id = typeof record.questionId === "string" ? record.questionId : "";
+      if (!nodeId || !/^[a-zA-Z0-9_-]{1,100}$/.test(id)) return fail("bad_body", "疑问标识无效");
       if (record.kind === "set-node-question-processed" && typeof record.processed !== "boolean") {
         return fail("bad_body", "疑问勾选状态无效");
       }
-      const questions = await changeQuestions(resolved.root, nodeId, record.kind === "delete-node-question"
+      const list = await changeQuestions(resolved.root, nodeId, record.kind === "delete-node-question"
         ? { kind: "delete", id } : { kind: "process", id, processed: record.processed === true });
-      return { status: 200, body: { ok: true, questions } };
+      return listed(list);
     } catch (error) {
       return fail("node_questions_failed", error instanceof Error ? error.message : String(error));
     }
