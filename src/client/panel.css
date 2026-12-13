@@ -729,15 +729,11 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/*
- * 「在资源管理器中显示」：与关闭按钮同尺寸的小方钮 ✓（图标 15px、`currentColor` ✓）。
- * 只在宿主桌面可用时渲染 ✓；失败提示沿用编辑器内联错误样式 ✓（与「已理解」按钮同一套 ✓）。
- */
+/* 文件定位与关闭按钮等宽，错误提示单独占一行。 */
 .kn-reveal-control {
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 6px;
 }
 
 .kn-editor-reveal {
@@ -2503,6 +2499,19 @@
   .kn-editor-tools > .kn-note-relations:not(.kn-node-conversations) { padding-left: 3px; }
 }
 .kn-editor-close, .kn-editor-reveal { width: 28px; height: 28px; }
+.kn-root .kn-editor-reveal:disabled { cursor: progress; }
+.kn-reveal-error {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  min-width: 0;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--danger) 7%, var(--surface));
+  color: color-mix(in srgb, var(--danger) 58%, var(--text));
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
 .kn-editor-close { font-size: 18px; }
 .kn-editor-tools .kn-note-relations-popover {
   top: calc(100% + 8px);
@@ -2545,9 +2554,14 @@
 .kn-editor-error { overflow-wrap: anywhere; line-height: 1.65; }
 
 @container (min-width: 720px) {
-  .kn-editor-heading { display: flex; gap: 6px; padding: 11px 14px 11px 18px; }
-  .kn-editor-title { min-width: 72px; }
-  .kn-editor-tools { flex: 0 1 auto; flex-wrap: nowrap; margin-inline-end: 4px; }
+  .kn-editor-heading {
+    grid-template-columns: minmax(72px, 1fr) minmax(0, auto) auto auto;
+    grid-template-rows: minmax(32px, auto);
+    gap: 6px;
+    padding: 11px 14px 11px 18px;
+  }
+  .kn-editor-tools { grid-area: 1 / 2; flex-wrap: nowrap; margin-inline-end: 4px; }
+  .kn-reveal-error { grid-row: 2; }
   .kn-editor-rich { padding-inline: clamp(18px, 3cqw, 40px); }
   .kn-editor-tools > .kn-node-conversations { margin-left: 0; }
 }
@@ -2637,7 +2651,7 @@
   /* The browser positions these native popovers relative to a scrolling row. */
   .kn-question-menu:popover-open { animation: kn-appear 125ms ease-out; }
   .kn-editor, .kn-graph:has(.kn-editor)::after, .kn-prompt-backdrop,
-  .kn-questions, .kn-question-form, .kn-question-nudge, .kn-refresh-error {
+  .kn-questions, .kn-question-form, .kn-question-nudge, .kn-refresh-error, .kn-reveal-error {
     animation: kn-appear 155ms var(--kn-ease);
   }
   @keyframes kn-surface-in { from { opacity: 0; translate: 0 -4px; } }

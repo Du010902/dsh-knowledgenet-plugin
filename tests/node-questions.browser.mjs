@@ -240,9 +240,19 @@ test("question panel, source navigation, and prerequisite promotion in the built
     const prose = editor.locator(".ProseMirror");
     await prose.waitFor();
     await prose.locator("p").first().click();
+    // Let ProseMirror reconcile the click with the browser caret before selecting the line.
+    // Sending both keys in the focus frame can collapse the new range before selectionchange.
+    assert.ok(await prose.evaluate(async el => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const caret = el.ownerDocument.getSelection();
+      return el.matches(":focus") && caret?.isCollapsed && el.querySelector("p").contains(caret.anchorNode);
+    }), "the note must own the caret after the question is deleted");
     await page.keyboard.press("Home");
     await page.keyboard.press("Shift+End");
-    await editor.locator('.milkdown-toolbar[data-show="true"] button[data-toolbar-item="record-question"]').click();
+    const record = editor.locator('.milkdown-toolbar[data-show="true"] button[data-toolbar-item="record-question"]');
+    await record.waitFor();
+    assert.equal(await page.evaluate(() => String(document.getSelection())), "Attention scaling");
+    await record.click();
     await pane.getByRole("textbox", { name: "知识点名称" }).fill("From node note");
     await pane.getByRole("button", { name: "添加", exact: true }).click();
     await actions("From node note").waitFor();

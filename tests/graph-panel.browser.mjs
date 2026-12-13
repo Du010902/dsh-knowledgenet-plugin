@@ -216,6 +216,58 @@ test("questions retry without false empty state and keep the draft until explici
   assert.equal(await page.evaluate(() => window.requests.some(req => req.kind === "add-node-question")), false);
 });
 
+test("reveal keeps the note title and controls in place, explains failure and retries once", async t => {
+  const page = await panel(t);
+  await page.locator(".kn-sel-edit").click();
+  await page.locator(".kn-editor .ProseMirror").waitFor();
+  const heading = page.locator(".kn-editor-heading");
+  const button = heading.getByRole("button", { name: "在资源管理器中显示", exact: true });
+  const alert = heading.getByRole("alert");
+  const controls = () => heading.evaluate(el =>
+    [".kn-editor-title", ".kn-editor-reveal", ".kn-editor-close"].map(selector => {
+      const { x, y, width, height } = el.querySelector(selector).getBoundingClientRect();
+      return [x, y, width, height];
+    }));
+  for (const [width, code, message] of [
+    [320, "reveal_unavailable", "当前 DSH 无法使用桌面文件管理器"],
+    [410, "node_missing", "找不到笔记文件，请刷新图谱"],
+    [920, "reveal_path_unavailable", "DSH 无法确认这篇笔记的本机路径"],
+  ]) {
+    await page.evaluate(({ width, code }) => {
+      document.getElementById("app").style.width = width + "px";
+      document.documentElement.classList.toggle("dark", width === 920);
+      window.respond = req => req.kind === "reveal-note"
+        ? { ok: false, error: { code, message: "private/Nodes/hidden.md" } } : null;
+    }, { width, code });
+    const positions = await controls();
+    await button.click();
+    await alert.waitFor();
+    assert.equal(await alert.innerText(), message);
+    assert.equal(await button.getAttribute("aria-describedby"), await alert.getAttribute("id"));
+    assert.deepEqual(await controls(), positions);
+    assert.ok(await heading.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await capture(page, "reveal-" + width);
+    await page.evaluate(() => {
+      window.respond = req => req.kind === "reveal-note" ? new Promise(done => { window.finishReveal = done; }) : null;
+    });
+    await button.click();
+    assert.equal(await button.isDisabled(), true);
+    await button.evaluate(el => el.click());
+    await page.evaluate(() => window.finishReveal({ ok: true }));
+    await alert.waitFor({state: "detached"});
+    assert.equal(await button.isEnabled(), true);
+    assert.deepEqual(await controls(), positions);
+  }
+  const { calls, diagnostics } = await page.evaluate(() => ({
+    calls: window.requests.filter(r => r.kind === "reveal-note"),
+    diagnostics: window.requests.filter(r => r.area === "reveal"),
+  }));
+  assert.equal(calls.length, 6);
+  assert.ok(calls.every(r => r.nodeId === "n0" && r.root === "D:/A" && !("path" in r)));
+  assert.equal(diagnostics.length, 6);
+  assert.ok(diagnostics.every(r => !("message" in r)));
+});
+
 test("learning questions and note toolbar fit narrow, wide and dark panels", async t => {
   const page = await panel(t);
   await page.locator(".kn-sel-edit").click();
@@ -232,6 +284,41 @@ test("learning questions and note toolbar fit narrow, wide and dark panels", asy
       assert.equal(await page.locator(selector).evaluate(node => node.scrollWidth <= node.clientWidth+1),true,selector + " at " + width);
     }
   }
+});
+
+test("a late question deletion cannot take focus back from the note", async t => {
+  const page = await panel(t);
+  await page.locator(".kn-sel-edit").click();
+  await page.locator(".kn-question-toggle").click();
+  await page.evaluate(() => {
+    window.respond = req => req.kind === "delete-node-question" ? new Promise(done => {
+      window.finishDelete = () => done({
+        ok: true,
+        groups: [{id:"g1", title:"为什么要除以维度的平方根？", source:{kind:"chat",sessionId:"s"}, processed:false}],
+        questions: [{id:"q1", title:"注意力矩阵的形状", processed:false, groupId:"g1"}],
+      });
+    }) : null;
+  });
+  const row = page.locator(".kn-question-row").filter({hasText:"方差与缩放因子的关系"});
+  await row.locator(".kn-question-actions").click();
+  await row.locator(".kn-question-delete").click();
+  await page.waitForFunction(() => !!window.finishDelete);
+  const prose = page.locator(".kn-editor .ProseMirror");
+  await prose.locator("p").first().click();
+  const focused = () => prose.evaluate(el => el.getRootNode().activeElement === el);
+  assert.ok(await focused());
+  await page.evaluate(() => window.finishDelete());
+  await row.waitFor({state: "detached"});
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.ok(await focused(), "the note still owns the caret after the question panel updates");
+  // If the user stayed in the panel, deleting its last row should restore the keyboard target.
+  await page.evaluate(() => {
+    window.respond = req => req.kind === "delete-node-question" ? {ok: true, groups: [], questions: []} : null;
+  });
+  const last = page.locator(".kn-question-row");
+  await last.locator(".kn-question-actions").click();
+  await last.locator(".kn-question-delete").click();
+  await page.locator(".kn-questions-head button:focus").waitFor();
 });
 
 test("note controls stay aligned and the folded questions cannot be focused", async t => {

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type {
   NodeQuestion, NodeQuestionList, NoteQuestionSource, QuestionGroup, QuestionGroupSource, QuestionSource,
 } from "../shared/node-questions.ts";
@@ -59,6 +59,7 @@ export function NodeQuestions(props: {
   const scope = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement | null>(null);
   const addButton = useRef<HTMLButtonElement | null>(null);
+  const pendingFocus = useRef<{ signal: AbortSignal; neighbor?: Element | null } | null>(null);
   const reloadAfterWrite = useRef(false);
   const nodeId = props.nodeId;
   const { target, fetcher, root } = props;
@@ -87,6 +88,19 @@ export function NodeQuestions(props: {
     else setRefresh((value) => value + 1);
   }) : undefined, [root, nodeId]);
   useEffect(() => { if (draft) input.current?.focus(); }, [draft?.id]);
+
+  // 等 React 提交新列表并恢复按钮后再补位。用户已回到正文或其他控件时保留新焦点。
+  useLayoutEffect(() => {
+    const pending = pendingFocus.current;
+    if (busy || !pending) return;
+    pendingFocus.current = null;
+    const add = addButton.current;
+    if (pending.signal.aborted || !add?.isConnected) return;
+    const doc = add.ownerDocument;
+    if (doc.activeElement && doc.activeElement !== doc.body) return;
+    const next = pending.neighbor?.isConnected ? pending.neighbor.querySelector<HTMLButtonElement>(".kn-question-actions") : null;
+    (next ?? add).focus();
+  }, [busy, list]);
 
   async function run(action: (signal: AbortSignal) => Promise<void>): Promise<void> {
     const signal = scope.current?.signal;
@@ -187,7 +201,7 @@ export function NodeQuestions(props: {
         const neighbor = row.nextElementSibling ?? row.previousElementSibling;
         void run(async (signal) => {
           await update({ kind: "delete-node-question", nodeId, questionId: item.id }, signal);
-          requestAnimationFrame(() => (neighbor?.querySelector<HTMLButtonElement>(".kn-question-actions") ?? addButton.current)?.focus());
+          pendingFocus.current = { signal, neighbor };
         });
       }}
     />
@@ -227,7 +241,7 @@ export function NodeQuestions(props: {
         const groupId = result.questions.find(item => item.id === draft.id)?.groupId;
         if (groupId && collapsed.has(groupId)) toggleCollapsed(groupId);
         setDraft((current) => current?.id === draft.id ? null : current);
-        requestAnimationFrame(() => addButton.current?.focus());
+        pendingFocus.current = { signal };
       });
     }}>
       {draft.source ? <small>{props.nodeTitle} · {t(questionSourceLabel(draft.source))}</small> : null}

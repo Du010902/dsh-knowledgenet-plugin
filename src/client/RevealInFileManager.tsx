@@ -1,48 +1,40 @@
 /**
- * 笔记标题栏的「在资源管理器中显示」按钮（用户 2026-10-29 要求 ✓）。
- *
- * 行为与边界（2026-10-29 复查后定稿）：
- * - **节点已知就渲染**（编辑器本来就是按节点打开的 ✓）：不做"先探测宿主能力再决定显不显示" ✗
- *   —— 探测失败/挂起时用户只会看到"什么都没有"（本次实测就卡在这里 ✓）。
- * - 点击发一条同源请求给插件宿主（`reveal-note` ✓），由宿主：
- *   ① 按 nodeId 解析**当前 md 的实际路径** ✓；② 交给 DSH 的
- *   `sessionController.openWorkspacePath({ action: "reveal" })` 在原生文件管理器中定位 ✓
- *   （Windows `explorer /select,` 选中文件、macOS `open -R`、Linux 打开所在目录 ✓）。
- * - 失败给一句本地化提示（`role="alert"` ✓），宿主原因进 `title` ✓；不静默失败 ✗。
- * - 成功/失败都上报插件诊断（`kn_status` 的 `clientDiag`，`area: "reveal"` ✓）。
- * - 只**定位**，不打开/不修改文档 ✗。
- *
- * 为什么客户端不直接调 Session Remote ✗：编译型插件的客户端半拿不到 `ctx.remote`
- * （实机诊断 `reason: "no-remote"` ✓），所以这条能力必须由宿主半代转 ✓（见 `reveal-note.ts` 顶部）。
+ * 标题栏始终提供文件定位按钮。点击时由 DSH 验证并定位当前节点对应的文件。
+ * 桌面能力随插件和运行环境而变，失败时保留重试入口。
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { FolderOpenIcon } from "./PanelIcon.tsx";
 import { makeTranslator } from "./card-model.ts";
 import type { DocumentTarget, FetchLike } from "./node-document-client.ts";
-import { reportRevealDiag, revealNoteInFileManager } from "./reveal-note.ts";
+import { reportRevealDiag, revealNoteInFileManager, type RevealOutcome } from "./reveal-note.ts";
 
-/**
- * 本地化兜底 ✓（宿主 t / 插件绑定都拿不到时用它 ✓；中英词典里也有同样的键 ✓）。
- * 文案与 DSH 自带的「显示文件位置」同一语义，但用户原话是"在资源管理器中查看"，这里说得更直白 ✓。
- */
 const LITERAL: Record<string, string> = {
   revealInExplorer: "在资源管理器中显示",
   revealFailed: "无法在资源管理器中显示",
+  revealUnavailable: "当前 DSH 无法使用桌面文件管理器",
+  revealMissing: "找不到笔记文件，请刷新图谱",
+  revealPathUnavailable: "DSH 无法确认这篇笔记的本机路径",
+  revealRestart: "请重启 DSH 以加载插件更新",
+  libraryUnavailable: "找不到知识库",
+  loadFailed: "读取正文失败",
 };
 
-/** 真实运行用同源 fetch；测试/E2E 注入 `fetcher` 替身 ✓ */
+function failureKey(code: string): string {
+  switch (code) {
+    case "reveal_unavailable": return "revealUnavailable";
+    case "reveal_path_unavailable": return "revealPathUnavailable";
+    case "unknown_kind": return "revealRestart";
+    case "node_missing": return "revealMissing";
+    case "library_unavailable": return "libraryUnavailable";
+    case "read_failed": return "loadFailed";
+    default: return "revealFailed";
+  }
+}
+
 function sameOriginFetcher(input: string, init?: RequestInit): Promise<{ json(): Promise<unknown> }> {
   return fetch(input, init);
 }
 
-/**
- * 「在资源管理器中显示当前笔记」按钮。
- * @param props.nodeId - 当前节点 id ✓（宿主据此解析实际 md 路径 ✓）。
- * @param props.target - 库目标（root 或 sessionId ✓）。
- * @param props.t - 宿主 / 插件翻译函数（可选 ✓）。
- * @param props.fetcher - fetch 注入点（编辑器把测试替身透下来 ✓）。
- * @returns 按钮（节点 id 为空时返回 null ✓）。
- */
 export function RevealInFileManager(props: {
   nodeId: string;
   target?: DocumentTarget | undefined;
@@ -50,54 +42,73 @@ export function RevealInFileManager(props: {
   fetcher?: FetchLike | undefined;
 }): ReactNode {
   const t = useMemo(() => makeTranslator(props.t, LITERAL), [props.t]);
-  const identity = `${props.nodeId}\u0000${props.target?.root ?? ""}\u0000${props.target?.sessionId ?? ""}`;
-  const current = useRef(identity);
-  current.current = identity;
+  const errorId = useId();
+  const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  /** 失败原因（宿主原文）只给 `title` ✓：界面上显示本地化的一句话就够了 ✓ */
-  const [detail, setDetail] = useState("");
+  const [failure, setFailure] = useState<Extract<RevealOutcome, { ok: false }> | null>(null);
 
-  /* 换节点/换库时清掉上一条错误 ✓ */
-  useEffect(() => { setError(""); setDetail(""); setBusy(false); }, [identity]);
+  useEffect(() => {
+    setFailure(null);
+    setBusy(false);
+    return () => {
+      active.current?.abort();
+      active.current = null;
+    };
+  }, [props.nodeId, props.target?.root, props.target?.sessionId]);
 
   const run = async (): Promise<void> => {
-    if (busy) return;
-    setBusy(true); setError(""); setDetail("");
+    if (active.current) return;
+    const request = new AbortController();
+    active.current = request;
+    setBusy(true);
+    // 宿主交接最多等待 15 秒，额外给传输留出时间。重试期间保留原提示，避免标题栏跳动。
+    const timeout = setTimeout(() => request.abort(), 20_000);
     try {
       const outcome = await revealNoteInFileManager({
         fetcher: props.fetcher ?? sameOriginFetcher,
         nodeId: props.nodeId,
         target: props.target,
+        signal: request.signal,
       });
-      /* 迟到的结果不许落到另一份文档的提示上 ✓ */
-      if (current.current !== identity) return;
+      if (active.current !== request) return;
       if (outcome.ok) {
+        setFailure(null);
         reportRevealDiag({ outcome: "revealed" });
-        return;
+      } else {
+        setFailure(outcome);
+        reportRevealDiag({ outcome: "failed", code: outcome.code });
       }
-      setError(t("revealFailed"));
-      setDetail(outcome.message);
-      reportRevealDiag({ outcome: "failed", code: outcome.code, message: outcome.message.slice(0, 180) });
     } finally {
-      setBusy(false);
+      clearTimeout(timeout);
+      if (active.current === request) {
+        active.current = null;
+        setBusy(false);
+      }
     }
   };
 
   if (props.nodeId.trim() === "") return null;
   return (
-    <span className="kn-reveal-control">
-      <button
-        type="button"
-        className="kn-editor-reveal"
-        aria-label={t("revealInExplorer")}
-        title={t("revealInExplorer")}
-        disabled={busy}
-        onClick={() => { void run(); }}
-      >
-        <FolderOpenIcon size={15} />
-      </button>
-      {error === "" ? null : <span role="alert" className="kn-editor-error" title={detail === "" ? undefined : detail}>{error}</span>}
-    </span>
+    <>
+      <span className="kn-reveal-control">
+        <button
+          type="button"
+          className="kn-editor-reveal"
+          aria-label={t("revealInExplorer")}
+          title={t("revealInExplorer")}
+          aria-describedby={failure ? errorId : undefined}
+          aria-busy={busy}
+          disabled={busy}
+          onClick={() => { void run(); }}
+        >
+          <FolderOpenIcon size={15} />
+        </button>
+      </span>
+      {failure && (
+        <span id={errorId} role="alert" className="kn-reveal-error" title={failure.message || undefined}>
+          {t(failureKey(failure.code))}
+        </span>
+      )}
+    </>
   );
 }

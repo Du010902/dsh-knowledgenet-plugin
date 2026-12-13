@@ -428,10 +428,10 @@ node --test tests/eight-language.browser.mjs   # 八语言：6 门追加语言�
 笔记弹窗标题栏提供前置、被依赖列表；**「＋ 添加前置」已挪进「前置」弹窗里** ✓（使用频率不高 ⇒ 不占标题栏 ✓），
 输入节点名后**直接按 Enter 就会创建前置节点** ✓（等价于点「新建「x」并设为前置」✓；中文输入法选词时的 Enter 不会误建 ✓），
 前置 / 被依赖弹窗点旁边空白或按 Esc 会**自动关闭** ✓；正文选中文字后仍可从浮动工具栏直接创建前置节点 ✓。
-标题栏最右侧的**文件夹按钮 = 在资源管理器中显示当前 md 文档** ✓（关闭按钮左边；点击后由**宿主半**按 nodeId
-解析当前文件路径，再调 DSH 的 `sessionController.openWorkspacePath({ action: "reveal" })` ✓：Windows 资源管理器会
-选中这个文件、macOS 用 Finder 定位；只定位、不打开不修改文件 ✓；失败在按钮旁给一句提示 ✓。为什么不从客户端直接调
-Session Remote：**编译型插件的客户端半拿不到 `ctx.remote`**（实机诊断 `no-remote` ✗），详见 [在资源管理器中显示](design/note-reveal-in-file-manager.md)）。
+标题栏关闭按钮左侧的**文件夹按钮**用于在资源管理器中定位当前 Markdown 笔记。插件按节点 ID 查找最新文件，
+由 DSH 验证路径并交给系统文件管理器。Windows 会选中文件，macOS 用 Finder 定位，Linux 打开所在目录。
+这个操作不会打开或改写笔记。定位失败时，原因显示在工具栏下方。更新插件后请完全退出并重启 DSH，
+让宿主加载新版文件定位接口。详见[在资源管理器中显示](design/note-reveal-in-file-manager.md)。
 表格结构操作由单元格右键菜单进入，支持删除整张表格并撤销。
 
 ## 图片与理解标记

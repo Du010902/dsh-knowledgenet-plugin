@@ -88,8 +88,12 @@ const DICT_ZH: Record<string, string> = {
   editNote: "编辑笔记",
   notePanelTitle: "节点笔记",
   closeEditor: "关闭编辑区",
-  /* 「在资源管理器中显示」：复用宿主 Session Remote 的 reveal 能力 ✓（见 reveal-note.ts ✓） */
+  /* 在宿主桌面定位笔记文件 */
   revealInExplorer: "在资源管理器中显示",
+  revealUnavailable: "当前 DSH 无法使用桌面文件管理器",
+  revealMissing: "找不到笔记文件，请刷新图谱",
+  revealPathUnavailable: "DSH 无法确认这篇笔记的本机路径",
+  revealRestart: "请重启 DSH 以加载插件更新",
   revealFailed: "无法在资源管理器中显示，请重试",
   richLoading: "正在准备正文编辑器…",
   richFailed: "正文编辑器初始化失败，已改用纯文本继续编辑（内容不会丢、保存照常 ✓；重新打开这个节点可以再试一次）",
@@ -436,8 +440,12 @@ const DICT_EN: Record<string, string> = {
   editNote: "Edit note",
   notePanelTitle: "Node note",
   closeEditor: "Close the editor",
-  /* Reveal in the host file manager (reuses the Host Session Remote, see reveal-note.ts) */
+  /* Reveal the note on the host desktop. */
   revealInExplorer: "Show in File Explorer",
+  revealUnavailable: "DSH cannot access the desktop file manager.",
+  revealMissing: "Note file not found. Refresh the graph.",
+  revealPathUnavailable: "DSH cannot verify the local path of this note.",
+  revealRestart: "Restart DSH to load the plugin update.",
   revealFailed: "Could not show the file in File Explorer. Try again.",
   richLoading: "Preparing the rich editor…",
   richFailed: "The rich editor failed to start, so plain-text editing is used (nothing is lost and saving still works ✓; reopen the node to retry)",

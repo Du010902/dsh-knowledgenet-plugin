@@ -7378,6 +7378,24 @@ async function saveImageRequest(ctx, config, options) {
 		}
 	};
 }
+/** DSH 会逐字比较传入路径与文件系统返回的路径。Windows 只校正大小写，
+* 不把符号链接或目录联接替换成指向的另一个路径，仍由 DSH 验证原路径。 */
+async function desktopNotePath(root, relativePath) {
+	const file = resolve(join(root, relativePath));
+	if (process.platform !== "win32") return file;
+	const actual = await realpath(file);
+	return actual.toLowerCase() === file.toLowerCase() ? actual : file;
+}
+/** DSH 把桌面文件操作从 sessionController 迁到了 desktopFiles。
+* 仅当新方法缺席时兼容旧版。桌面被禁用、路径被拒绝或调用失败时都不能换接口重试。
+* 服务方法依赖自身的 ctx.fs，因此取出方法时要保留接收者。 */
+function noteRevealer(ctx) {
+	const desktop = ctx.get?.("desktopFiles");
+	if (typeof desktop?.open === "function") return desktop.canOpen?.() === false ? void 0 : desktop.open.bind(desktop);
+	const legacy = ctx.get?.("sessionController");
+	if (typeof legacy?.openWorkspacePath !== "function" || legacy.canOpenWorkspacePath?.() === false) return void 0;
+	return legacy.openWorkspacePath.bind(legacy);
+}
 async function handleApiRequest(ctx, config, request, learningState = new LearningState()) {
 	const method = (request.method ?? "GET").toUpperCase();
 	if (method === "GET" || method === "HEAD") {
@@ -8149,11 +8167,11 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 				}
 			}
 		};
-		const resolved = await resolveRequestedRoot(ctx, config, {
+		const root = (await resolveRequestedRoot(ctx, config, {
 			root: typeof record.root === "string" ? record.root : void 0,
 			sessionId: typeof record.sessionId === "string" ? record.sessionId : void 0
-		});
-		if (resolved.root === void 0 || resolved.root === null) return {
+		})).root;
+		if (!root) return {
 			status: 200,
 			body: {
 				ok: false,
@@ -8163,21 +8181,35 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 				}
 			}
 		};
-		const root = resolved.root;
 		let relativePath;
+		let file;
 		try {
-			const found = await readNodeFast(root, nodeId);
-			if (!found.ok) return {
-				status: 200,
-				body: {
-					ok: false,
-					error: {
-						code: "node_missing",
-						message: "没有找到这个知识点"
+			const fast = await readNodeFast(root, nodeId);
+			const found = !fast.ok && fast.code === "node_missing" && fast.unverified ? await readNode(root, { id: nodeId }) : fast;
+			if (!found.ok) {
+				if (found.code === "not_library") return {
+					status: 200,
+					body: {
+						ok: false,
+						error: {
+							code: "library_unavailable",
+							message: "找不到知识库"
+						}
 					}
-				}
-			};
+				};
+				return {
+					status: 200,
+					body: {
+						ok: false,
+						error: {
+							code: "node_missing",
+							message: "没有找到这个知识点"
+						}
+					}
+				};
+			}
 			relativePath = found.node.relativePath;
+			file = await desktopNotePath(root, relativePath);
 		} catch (error) {
 			return {
 				status: 200,
@@ -8190,20 +8222,20 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 				}
 			};
 		}
-		const controller = ctx.get?.("sessionController") ?? void 0;
-		if (typeof controller?.openWorkspacePath !== "function") return {
-			status: 200,
-			body: {
-				ok: false,
-				error: {
-					code: "reveal_unavailable",
-					message: "当前 DSH 没有提供「在文件管理器中显示」能力"
-				}
-			}
-		};
 		try {
-			await controller.openWorkspacePath({
-				path: join(root, relativePath),
+			const reveal = noteRevealer(ctx);
+			if (!reveal) return {
+				status: 200,
+				body: {
+					ok: false,
+					error: {
+						code: "reveal_unavailable",
+						message: "当前 DSH 无法使用桌面文件管理器"
+					}
+				}
+			};
+			await reveal({
+				path: file,
 				action: "reveal"
 			}, AbortSignal.timeout(15e3));
 			return {
@@ -8219,7 +8251,7 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 				body: {
 					ok: false,
 					error: {
-						code: "reveal_failed",
+						code: error?.code === "gateway/bad-request" ? "reveal_path_unavailable" : "reveal_failed",
 						message: error instanceof Error ? error.message : String(error)
 					}
 				}

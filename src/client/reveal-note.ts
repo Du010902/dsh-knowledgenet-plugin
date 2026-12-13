@@ -9,10 +9,8 @@
  * 现在的分工（`design/note-reveal-in-file-manager.md`）：
  * - **客户端**：只发一条同源请求 `{ kind: "reveal-note", nodeId, root|sessionId }` ✓
  *   （与笔记正文读写走同一条 `GRAPH_API_ROUTE` ✓，不传绝对路径 ✗）；
- * - **宿主半**（`src/host/api.ts` 的 `reveal-note` 分支）：按 nodeId 解析库内路径，
- *   再直连 `ctx.sessionController.openWorkspacePath({ action: "reveal" })` ✓ ——
- *   平台分支（Windows `explorer /select,` / macOS `open -R` / Linux 目录管理器）、路径校验
- *   （必须能被 `ctx.fs` 映射成 Host 路径 ✓）和命令注入边界仍然归宿主 ✓，插件不自己 spawn ✗。
+ * - 宿主按 nodeId 解析库内路径，经 DSH desktopFiles.open 或旧版 sessionController
+ *   执行 reveal。路径验证和平台适配由 DSH 完成。
  *
  * 诊断（`kn_status` 的 `clientDiag`，area=reveal ✓）：成功/失败都留痕，排查不用再靠猜 ✓。
  */
@@ -38,6 +36,7 @@ export async function revealNoteInFileManager(input: {
   fetcher: FetchLike;
   nodeId: string;
   target?: DocumentTarget | undefined;
+  signal?: AbortSignal | undefined;
 }): Promise<RevealOutcome> {
   const body: Record<string, unknown> = { kind: "reveal-note", nodeId: input.nodeId };
   if (input.target?.root !== undefined && input.target.root !== "") body.root = input.target.root;
@@ -48,6 +47,7 @@ export async function revealNoteInFileManager(input: {
       headers: { "content-type": "application/json", accept: "application/json" },
       credentials: "same-origin",
       body: JSON.stringify(body),
+      signal: input.signal,
     });
     const parsed = (await response.json()) as
       | { ok?: unknown; error?: { code?: unknown; message?: unknown } | undefined }
@@ -65,17 +65,13 @@ export async function revealNoteInFileManager(input: {
   }
 }
 
-/**
- * 上报一条「在资源管理器中显示」诊断 ✓（失败静默，不影响功能 ✓）。
- * 宿主 `api.ts` 的 diag 分支只收 `area` / `outcome` 与扁平标量 ✓（路径与正文都不会被上报 ✗）。
- * @param entry - 额外字段（布尔 / 短字符串 / 数字 ✓；undefined 会被 JSON 丢掉 ✓）。
- */
-export function reportRevealDiag(entry: Record<string, unknown>): void {
+/** 系统错误原文可能含有文件路径。诊断只记录结果与错误码。 */
+export function reportRevealDiag(entry: { outcome: "revealed" | "failed"; code?: string }): void {
   try {
     void fetch(GRAPH_API_ROUTE, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "diag", area: "reveal", ...entry }),
+      body: JSON.stringify({ kind: "diag", area: "reveal", outcome: entry.outcome, code: entry.code }),
     }).catch(() => undefined);
   } catch {
     /* 诊断是附带的：网络/宿主异常都不该影响按钮 ✓ */

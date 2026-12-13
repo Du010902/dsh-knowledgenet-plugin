@@ -21,7 +21,7 @@ import { RepositoryError } from "../vendor/upstream/data/errors.ts";
 import { GRAPH_API_PATH, GRAPH_API_ROUTE } from "../shared/routes.ts";
 import { createLibrary, describeFolder, isLibraryRoot, invalidateLibrary, lastLibraryRoot, loadLibrary, resolveLibraryRoot, UnsupportedLibraryError } from "./library.ts";
 import { addPrerequisiteFromUi, applyPlanFromUi, removeNodeFromUi, removePrerequisiteFromUi, searchTargets, undoPlanFromUi } from "./graph-edit.ts";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
 import { imageDirAbsolute, resolveImageTarget, withNameSuffix } from "./note-images-host.ts";
 import {
@@ -36,7 +36,7 @@ import { createSubdirectory } from "./create-dir.ts";
 import { createNodeFromUi } from "./mutate.ts";
 import { readNodeDocument, saveNodeDocument } from "./node-document.ts";
 /* 轻量格式检查住在 store 里（只读 library.json ✓；库模块带 Node 参数属性 ⇒ 单测导不进来 ✗） */
-import { checkLibraryFormat, readNodeFast, withLibraryWrite } from "./v3/store.ts";
+import { checkLibraryFormat, readNode, readNodeFast, withLibraryWrite } from "./v3/store.ts";
 import { isLibrarySession } from "./isolation.ts";
 import { reevaluateIsolation } from "./isolation-state.ts";
 import { discardPlan, listPlans } from "./plans.ts";
@@ -417,6 +417,34 @@ async function saveImageRequest(
     },
   };
 }
+
+type RevealPath = (request: { path: string; action: "reveal" }, signal: AbortSignal) => Promise<unknown>;
+
+/** DSH 会逐字比较传入路径与文件系统返回的路径。Windows 只校正大小写，
+ * 不把符号链接或目录联接替换成指向的另一个路径，仍由 DSH 验证原路径。 */
+async function desktopNotePath(root: string, relativePath: string): Promise<string> {
+  const file = resolve(join(root, relativePath));
+  if (process.platform !== "win32") return file;
+  const actual = await realpath(file);
+  return actual.toLowerCase() === file.toLowerCase() ? actual : file;
+}
+
+/** DSH 把桌面文件操作从 sessionController 迁到了 desktopFiles。
+ * 仅当新方法缺席时兼容旧版。桌面被禁用、路径被拒绝或调用失败时都不能换接口重试。
+ * 服务方法依赖自身的 ctx.fs，因此取出方法时要保留接收者。 */
+function noteRevealer(ctx: ConnectionRegistrar): RevealPath | undefined {
+  const desktop = ctx.get?.("desktopFiles") as { open?: RevealPath; canOpen?(): boolean } | undefined;
+  if (typeof desktop?.open === "function") {
+    return desktop.canOpen?.() === false ? undefined : desktop.open.bind(desktop);
+  }
+  const legacy = ctx.get?.("sessionController") as {
+    openWorkspacePath?: RevealPath;
+    canOpenWorkspacePath?(): boolean;
+  } | undefined;
+  if (typeof legacy?.openWorkspacePath !== "function" || legacy.canOpenWorkspacePath?.() === false) return undefined;
+  return legacy.openWorkspacePath.bind(legacy);
+}
+
 export async function handleApiRequest(
   ctx: ConnectionRegistrar,
   config: KnowledgeNetConfig,
@@ -1041,18 +1069,7 @@ export async function handleApiRequest(
     };
   }
 
-  /*
-   * 「在资源管理器中显示当前笔记」（用户 2026-10-29 要求 ✓）。
-   *
-   * **为什么走宿主半**：编译型插件的客户端半访问不到 `ctx.remote`（实测：客户端 `ctx.get("remote")`
-   * 返回 undefined ⇒ Session Remote 调不到 ✗，见 `design/note-reveal-in-file-manager.md` 的复查记录）；
-   * 宿主半可以直连 `ctx.sessionController.openWorkspacePath({ action: "reveal" })` ✓ ——
-   * 平台分支（Windows `explorer /select,` / macOS `open -R` / Linux 目录管理器）、路径校验
-   * （必须能被 `ctx.fs` 映射成 Host 路径 ✓）与命令注入边界仍然归宿主 ✓，插件不自己 spawn ✗。
-   *
-   * 插件这层只做两件事：**按 nodeId 解析出库内相对路径**（客户端不传绝对路径 ✗）、
-   * 把失败原因原样带回去给界面显示 ✓。
-   */
+  // 只接受节点身份。实际文件由库解析，路径映射与原生文件管理器交给 DSH。
   if (record.kind === "reveal-note") {
     const nodeId = typeof record.nodeId === "string" ? record.nodeId.trim() : "";
     if (nodeId === "") {
@@ -1062,39 +1079,41 @@ export async function handleApiRequest(
       root: typeof record.root === "string" ? record.root : undefined,
       sessionId: typeof record.sessionId === "string" ? record.sessionId : undefined,
     });
-    if (resolved.root === undefined || resolved.root === null) {
+    const root = resolved.root;
+    if (!root) {
       return { status: 200, body: { ok: false, error: { code: "library_unavailable", message: "找不到知识库" } } };
     }
-    /* 未定义/空库根都已挡掉 ⇒ 下面放心当 string 用（避免再新增一条 TS 的 `string | null` 噪声 ✓） */
-    const root = resolved.root;
     let relativePath: string;
+    let file: string;
     try {
-      const found = await readNodeFast(root, nodeId);
+      const fast = await readNodeFast(root, nodeId);
+      // 与正文读取一致，索引无法确认身份时才通过全库读取复核。
+      const found = !fast.ok && fast.code === "node_missing" && fast.unverified
+        ? await readNode(root, { id: nodeId })
+        : fast;
       if (!found.ok) {
+        if (found.code === "not_library") {
+          return { status: 200, body: { ok: false, error: { code: "library_unavailable", message: "找不到知识库" } } };
+        }
         return { status: 200, body: { ok: false, error: { code: "node_missing", message: "没有找到这个知识点" } } };
       }
       relativePath = found.node.relativePath;
+      file = await desktopNotePath(root, relativePath);
     } catch (error) {
       return { status: 200, body: { ok: false, error: { code: "read_failed", message: error instanceof Error ? error.message : String(error) } } };
     }
-    const controller = (ctx.get?.("sessionController") ?? undefined) as
-      | { openWorkspacePath?: (request: { path: string; action: "reveal" }, signal: AbortSignal) => Promise<unknown> }
-      | undefined;
-    if (typeof controller?.openWorkspacePath !== "function") {
-      return {
-        status: 200,
-        body: { ok: false, error: { code: "reveal_unavailable", message: "当前 DSH 没有提供「在文件管理器中显示」能力" } },
-      };
-    }
     try {
-      /* 宿主自己会校验路径（`ctx.fs` 映射）并把动作交给原生文件管理器 ✓；
-       * 超时只防"原生命令卡住"（15s 足够拉起资源管理器 ✓，失败也只影响这一条请求 ✓）。 */
-      await controller.openWorkspacePath({ path: join(root, relativePath), action: "reveal" }, AbortSignal.timeout(15_000));
+      const reveal = noteRevealer(ctx);
+      if (!reveal) {
+        return { status: 200, body: { ok: false, error: { code: "reveal_unavailable", message: "当前 DSH 无法使用桌面文件管理器" } } };
+      }
+      await reveal({ path: file, action: "reveal" }, AbortSignal.timeout(15_000));
       return { status: 200, body: { ok: true, path: relativePath } };
     } catch (error) {
+      const code = (error as { code?: string } | null)?.code === "gateway/bad-request" ? "reveal_path_unavailable" : "reveal_failed";
       return {
         status: 200,
-        body: { ok: false, error: { code: "reveal_failed", message: error instanceof Error ? error.message : String(error) } },
+        body: { ok: false, error: { code, message: error instanceof Error ? error.message : String(error) } },
       };
     }
   }

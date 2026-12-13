@@ -1,17 +1,12 @@
 /**
  * 「在资源管理器中显示当前笔记」按钮（用户 2026-10-29 要求 ✓）。
  *
- * 三轮定稿（每轮的原因都写在下面，别再踩回去 ✗）：
- * ① 第一版：客户端直接调 `ctx.remote.session.openWorkspacePath` + 挂载时探测决定显不显示 ——
- *    **编译型插件客户端拿不到 Client Remote**（实机诊断 `reason: "no-remote"`）⇒ 按钮永远不出现 ✗；
- * ② 第二版：改成"节点已知就显示"，点击走**插件宿主路由** ✓ —— 但宿主 `reveal-note` 分支还没接上；
- * ③ 定稿：客户端只发 `{kind:"reveal-note", nodeId, root|sessionId}`，**宿主半**按 nodeId 解析
- *    实际 md 路径并直连 `sessionController.openWorkspacePath({ action: "reveal" })` ✓，
- *    平台分支/路径校验/命令注入边界仍归宿主 ✓，插件不自己 spawn ✗。
+ * 客户端仅传节点与库目标，宿主解析实际文件并调用 DSH 的 desktopFiles.open。
+ * 旧版 DSH 由 sessionController.openWorkspacePath 提供同一个动作。
  *
  * 本文件钉住三层：
  * - **客户端请求行为**：请求体形状、root/sessionId 二选一、失败归因、诊断上报都真的跑一遍；
- * - **宿主路由行为**：真跑 `handleApiRequest`（临时 v3 库夹具 + 假 `sessionController`）验证
+ * - **宿主路由行为**：真跑 `handleApiRequest`（临时 v3 库夹具 + 新旧宿主服务替身）验证
  *   "nodeId → 绝对路径 → { action: \"reveal\" }" 的完整链路与各种失败；
  * - **接线契约**：按钮在标题栏关闭按钮左侧、传 nodeId/target/fetcher（不传绝对路径 ✗）、
  *   图标为什么是本地 SVG（Shadow DOM 里宿主 sprite 的 `<use>` 画不出来 ✓）、中英文案与样式。
@@ -22,12 +17,13 @@
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { realpath, rename } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { after, describe, it } from "node:test";
 
 import { makeV3Fixture, cleanupFixtures } from "./support/v3-fixture.mjs";
-import { handleApiRequest } from "../src/host/api.ts";
+import { handleApiRequest, registerApi } from "../src/host/api.ts";
 import { reportRevealDiag, revealNoteInFileManager } from "../src/client/reveal-note.ts";
 
 after(cleanupFixtures);
@@ -98,7 +94,7 @@ describe("客户端请求：`{kind:\"reveal-note\", nodeId, root|sessionId}` ✓
     globalThis.fetch = async (_url, init) => { bodies.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ ok: true }) }; };
     try {
       reportRevealDiag({ outcome: "revealed" });
-      reportRevealDiag({ outcome: "failed", code: "reveal_failed", message: "boom" });
+      reportRevealDiag({ outcome: "failed", code: "reveal_failed", message: "cannot read Nodes/private-note.md" });
     } finally {
       globalThis.fetch = original;
     }
@@ -108,6 +104,7 @@ describe("客户端请求：`{kind:\"reveal-note\", nodeId, root|sessionId}` ✓
     assert.equal(bodies[0].outcome, "revealed");
     assert.equal(bodies[1].outcome, "failed");
     assert.equal(bodies[1].code, "reveal_failed");
+    assert.equal("message" in bodies[1], false);
     assert.equal(JSON.stringify(bodies).includes("Nodes/"), false, "诊断不带路径 ✓");
   });
 });
@@ -123,8 +120,77 @@ describe("宿主路由 `reveal-note`：nodeId → 实际路径 → 原生 reveal
   });
   /** 只提供 sessionController 的宿主上下文（`ctx.get(name)` 其它返回 undefined ✓） */
   const hostWith = (controller) => ({ get: (name) => (name === "sessionController" ? controller : undefined) });
+  const desktopPath = file => process.platform === "win32" ? realpath(file) : file;
 
-  it("成功：按 nodeId 解析相对路径，交给宿主 `{action:\"reveal\"}`（带 AbortSignal ✓）", async () => {
+  it("新版 DSH 用 desktopFiles.open，按节点重新定位改名后的笔记，忽略外部路径与动作", async () => {
+    const fixture = await makeV3Fixture({ nodes: ["矩阵 运算"] });
+    const node = fixture.nodes["矩阵 运算"];
+    const original = path.join(fixture.root, node.relativePath);
+    const firstPath = await desktopPath(original);
+    const renamed = path.join(path.dirname(original), "矩阵 (2), 示例.md");
+    const contents = readFileSync(original);
+    const calls = [];
+    const desktopFiles = {
+      canOpen() { return this === desktopFiles; },
+      async open(request, signal) {
+        assert.equal(this, desktopFiles);
+        assert.ok(signal instanceof AbortSignal && !signal.aborted);
+        calls.push(request);
+        return { opened: true };
+      },
+    };
+    const ctx = { get: name => name === "desktopFiles" ? desktopFiles : undefined };
+    const request = { kind: "reveal-note", nodeId: node.id, path: "untrusted.md", action: "open" };
+    assert.equal((await post(ctx, fixture, request)).body.ok, true);
+    await rename(original, renamed);
+    assert.equal((await post(ctx, fixture, request)).body.ok, true);
+    assert.deepEqual(calls, [{ path: firstPath, action: "reveal" }, { path: await desktopPath(renamed), action: "reveal" }]);
+    assert.deepEqual(readFileSync(renamed), contents);
+  });
+
+  it("Windows 上工作区大小写与磁盘不同，传给 DSH 的文件路径须通过逐字校验", { skip: process.platform !== "win32" }, async () => {
+    const fixture = await makeV3Fixture({ nodes: ["A"] }, "kn-Case-Test-");
+    const correct = await realpath(path.join(fixture.root, fixture.nodes.A.relativePath));
+    const root = fixture.root.replace("kn-Case-Test-", "KN-CASE-TEST-");
+    assert.notEqual(root, fixture.root);
+    const desktopFiles = {
+      async open({ path: file }) {
+        assert.equal(file, correct);
+        assert.equal(file, await realpath(file));
+        return { opened: true };
+      },
+    };
+    const ctx = { get: name => name === "desktopFiles" ? desktopFiles : undefined };
+    const result = await post(ctx, { root }, { kind: "reveal-note", nodeId: fixture.nodes.A.id });
+    assert.equal(result.body.ok, true, result.body.error?.message);
+  });
+
+  it("两个服务同时存在时只走新版，禁用或拒绝后不会再调旧接口", async () => {
+    const fixture = await makeV3Fixture({ nodes: ["A"] });
+    const request = { kind: "reveal-note", nodeId: fixture.nodes.A.id };
+    const calls = [];
+    const services = {
+      desktopFiles: {
+        canOpen: () => false,
+        async open() { calls.push("desktop"); throw new Error("Path has no verified Host path"); },
+      },
+      sessionController: { async openWorkspacePath() { calls.push("legacy"); } },
+    };
+    const ctx = { get: name => services[name] };
+    assert.equal((await post(ctx, fixture, request)).body.error.code, "reveal_unavailable");
+    assert.deepEqual(calls, []);
+    services.desktopFiles.canOpen = () => true;
+    assert.equal((await post(ctx, fixture, request)).body.error.code, "reveal_failed");
+    assert.deepEqual(calls, ["desktop"]);
+    services.desktopFiles.open = async () => { throw Object.assign(new Error("Path has no verified Host path"), { code: "gateway/bad-request" }); };
+    assert.equal((await post(ctx, fixture, request)).body.error.code, "reveal_path_unavailable");
+    assert.deepEqual(calls, ["desktop"]);
+    services.desktopFiles.open = async () => { calls.push("desktop"); return { opened: true }; };
+    assert.equal((await post(ctx, fixture, request)).body.ok, true);
+    assert.deepEqual(calls, ["desktop", "desktop"]);
+  });
+
+  it("旧版 DSH 仍可按 nodeId 调用 sessionController.openWorkspacePath（带 AbortSignal）", async () => {
     const fixture = await makeV3Fixture({ nodes: ["A"] });
     const calls = [];
     const ctx = hostWith({
@@ -136,7 +202,7 @@ describe("宿主路由 `reveal-note`：nodeId → 实际路径 → 原生 reveal
     assert.equal(calls.length, 1);
     assert.equal(calls[0].isAbort, true, "原生命令要能取消/超时 ✓");
     assert.equal(calls[0].request.action, "reveal");
-    assert.equal(calls[0].request.path, path.join(fixture.root, fixture.nodes.A.relativePath), "宿主传绝对路径给 DSH ✓");
+    assert.equal(calls[0].request.path, await desktopPath(path.join(fixture.root, fixture.nodes.A.relativePath)), "宿主传绝对路径给 DSH ✓");
   });
 
   it("节点不存在 ⇒ node_missing；缺 nodeId ⇒ 400 bad_body ✓", async () => {
@@ -166,9 +232,29 @@ describe("宿主路由 `reveal-note`：nodeId → 实际路径 → 原生 reveal
     assert.match(refusing.body.error.message, /verified Host path/);
   });
 
-  /* 库解析失败的路径不再单独构造：`resolveRequestedRoot` 会把"像工作区的路径"继续解析/回落到
-   * 最近用过的库（既有行为 ✓），用临时夹具很难稳定造出 library_unavailable，这条由库模块自己的
-   * 测试覆盖即可 ✓（本用例只管"nodeId → 路径 → reveal 调用"这条链路 ✓）。 */
+  it("已注册路由能在点击时取得桌面服务，未知会话不会定位到之前的库", async () => {
+    const fixture = await makeV3Fixture({ nodes: ["A"] });
+    const routes = new Map();
+    const services = new Map([
+      ["connection", { fetch: { register: route => routes.set(route.path, route.fetch) } }],
+      ["sessions", { get: id => id === "active" ? { header: { cwd: fixture.workspace } } : undefined }],
+    ]);
+    assert.ok(registerApi(services, {}).registered);
+    const reveal = sessionId => revealNoteInFileManager({
+      fetcher: (url, init) => {
+        const request = new Request(new URL(url, "http://dsh.local/"), init);
+        return routes.get(new URL(request.url).pathname)(request);
+      },
+      nodeId: fixture.nodes.A.id,
+      target: { sessionId },
+    });
+    const calls = [];
+    assert.equal((await reveal("active")).code, "reveal_unavailable");
+    services.set("desktopFiles", { async open(request) { calls.push(request); return { opened: true }; } });
+    assert.deepEqual(await reveal("active"), { ok: true });
+    assert.equal((await reveal("unknown")).code, "library_unavailable");
+    assert.deepEqual(calls, [{ path: await desktopPath(path.join(fixture.root, fixture.nodes.A.relativePath)), action: "reveal" }]);
+  });
 
 });
 
@@ -197,8 +283,9 @@ describe("接线：按钮位置、数据来源与依赖 ✓", () => {
     assert.ok(revealNote.includes("GRAPH_API_ROUTE"), "走插件自己的同源路由 ✓");
   });
 
-  it("宿主半：按 nodeId 读相对路径，调 `sessionController.openWorkspacePath({action:\"reveal\"})` ✓", () => {
+  it("宿主半按 nodeId 读相对路径，使用新旧 DSH 原生 reveal 服务", () => {
     assert.ok(api.includes('record.kind === "reveal-note"'), "宿主要有 reveal-note 分支 ✓");
+    assert.ok(api.includes('ctx.get?.("desktopFiles")'), "新版 DSH 文件服务");
     assert.ok(api.includes('ctx.get?.("sessionController")'), "宿主取 sessionController 服务 ✓");
     assert.ok(api.includes('action: "reveal"'), "调原生 reveal，而不是自己开文件（也不打开编辑器）✓");
     assert.ok(api.includes("AbortSignal.timeout"), "原生命令要有超时 ✓");
@@ -214,7 +301,7 @@ describe("接线：按钮位置、数据来源与依赖 ✓", () => {
     assert.ok(button.includes("disabled={busy}"), "揭示期间禁用，避免连点 ✓");
     assert.ok(button.includes("props.fetcher ?? sameOriginFetcher"), "测试替身可注入、真实运行用同源 fetch ✓");
     assert.ok(button.includes("reportRevealDiag({ outcome: \"revealed\" })"), "成功留痕 ✓");
-    assert.ok(button.includes("reportRevealDiag({ outcome: \"failed\""), "失败带 code/message 留痕 ✓");
+    assert.ok(button.includes("reportRevealDiag({ outcome: \"failed\""), "失败时记录错误码");
   });
 
   it("图标是**本地 SVG 几何**（宿主 sprite 的 `<use>` 在 Shadow DOM 里画不出来 ✗ —— 实测 bbox 0×0）", () => {
