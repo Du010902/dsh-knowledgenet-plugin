@@ -82,12 +82,14 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
       .kn-question-capture::backdrop { background: rgb(0 0 0 / 26%); }
       .kn-question-capture form, .kn-question-capture label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
       .kn-question-capture form { gap: 13px; line-height: 1.5; }
-      .kn-question-capture strong { font-size: 16px; }
+      .kn-question-capture strong { font-size: 15px; font-weight: 600; }
       .kn-question-capture :is(strong, label) + small { margin-top: -9px; }
       .kn-question-capture input, .kn-question-capture select { min-width: 0; width: 100%; box-sizing: border-box;
         padding: 7px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px;
         color: inherit; background: var(--dsw-alias-bg-base); font: inherit; }
-      .kn-question-capture :is(input, select, button):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
+      .kn-question-capture :is(input, select):focus { outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: -1px;
+        background: var(--dsw-alias-bg-layer-1); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); }
+      .kn-question-capture button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
       .kn-question-capture small { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; font-size: 12px; }
       .kn-question-capture [role="alert"] { color: var(--dsw-alias-state-error-primary); }
       .kn-question-capture footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 3px; }
@@ -97,6 +99,11 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
       .kn-question-capture button[type="submit"] { background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-layer-1); border-color: transparent; font-weight: 600; }
       .kn-question-capture button[type="submit"]:hover:enabled { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 88%, var(--dsw-alias-label-primary)); }
       .kn-question-capture button:disabled { opacity: .55; cursor: default; }
+      @media (prefers-reduced-motion: no-preference) {
+        .kn-question-capture[open], .kn-question-capture::backdrop { animation: kn-record-appear 145ms ease-out; }
+        .kn-question-capture :is(input, select, button) { transition: background-color 125ms ease, box-shadow 125ms ease; }
+        @keyframes kn-record-appear { from { opacity: 0; } }
+      }
     `}</style>
     <form aria-busy={busy} onSubmit={(event) => {
       event.preventDefault();

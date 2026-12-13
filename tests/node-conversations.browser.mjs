@@ -7,8 +7,7 @@ import {pathToFileURL,fileURLToPath} from 'node:url';
 /**
  * 节点对话浏览器 E2E（真实构建产物 `client.js` + 真实 DSH 侧栏控制器）。
  *
- * 选择器约定：「打开新对话」按钮的无障碍名字带「＋」前缀（`LITERAL` 里是 `＋ 打开新对话`）✓
- * ⇒ 统一用 `{name:/打开新对话/}` 匹配 ✓；写死 `exact:true` 会因前缀而永远等不到 ✗（本文件曾因此超时）。
+ * 加号是装饰性图标。按文字匹配按钮，图标与读屏名称另由 graph-panel.browser.mjs 覆盖。
  */
 
 if(!process.env.KN_PROJECT)throw Error('Set KN_PROJECT to the DSH checkout used to build the plugin.');

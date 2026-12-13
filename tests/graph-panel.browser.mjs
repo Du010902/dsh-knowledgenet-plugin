@@ -31,7 +31,7 @@ window.mountPanel = () => {
       {id:"g1",title:"为什么要除以维度的平方根？",source:{kind:"chat",sessionId:"s"},processed:false},
       {id:"g2",title:"注意力机制",source:{kind:"note",nodeId:"n0"},processed:false}],
       questions:["方差与缩放因子的关系","Softmax 的梯度变化","如何理解权重矩阵？"].map((title,i)=>({id:"q"+i,title,processed:i===0,groupId:i===2?"g2":"g1"}))});
-    return window.envelope({ok:true,plans:[],conversations:[],leaseMs:30000});
+    return window.envelope({ok:true,plans:[],root:body.root ?? 'D:/A',cwd:'D:/A',conversations:[],leaseMs:30000});
   };
   window.scope = path => root.render(React.createElement(window.plugin.GraphPanel,{
     sessionId:'s',useWorkspaces:()=>({items:[{path,sessionIds:['s']}]})
@@ -232,4 +232,126 @@ test("learning questions and note toolbar fit narrow, wide and dark panels", asy
       assert.equal(await page.locator(selector).evaluate(node => node.scrollWidth <= node.clientWidth+1),true,selector + " at " + width);
     }
   }
+});
+
+test("note controls stay aligned and the folded questions cannot be focused", async t => {
+  const page = await panel(t);
+  await page.locator(".kn-sel-edit").click();
+  const toolbar = page.locator(".kn-editor-tools");
+  const conversations = toolbar.getByRole("button", { name: "对话 0", exact: true });
+  await conversations.click();
+  const create = toolbar.getByRole("button", { name: "打开新对话", exact: true });
+  await create.waitFor();
+  assert.equal(await create.locator('svg[aria-hidden="true"]').count(), 1);
+  assert.equal(await create.textContent(), "打开新对话");
+  await conversations.click();
+  await toolbar.locator(".kn-question-toggle").click();
+  const pane = page.locator(".kn-questions");
+  const group = pane.locator(".kn-question-group").first();
+  const toggle = group.locator(".kn-question-group-toggle");
+  await toggle.waitFor();
+  for (const width of [320, 340, 360, 390, 400, 410, 450, 480, 720, 768, 920]) {
+    await page.locator("#app").evaluate((el, width) => { el.style.width = width + "px"; }, width);
+    const metrics = await toolbar.evaluate(el => {
+      const row = el.getBoundingClientRect();
+      const buttons = [...el.querySelectorAll("button")];
+      return {
+        aligned: buttons.every(b => Math.abs(b.getBoundingClientRect().top - row.top) < 1),
+        labelsFit: buttons.every(b => b.scrollWidth <= b.clientWidth + 1
+          && [...b.querySelectorAll("span")].every(s => s.scrollWidth <= s.clientWidth + 1)),
+        icons: buttons.filter(b => b.querySelector("svg")?.getBoundingClientRect().width > 0).length,
+      };
+    });
+    assert.ok(metrics.aligned && metrics.labelsFit, "toolbar at " + width + "px " + JSON.stringify(metrics));
+    if (width === 320) assert.equal(metrics.icons, 0);
+    if (width === 920) assert.equal(metrics.icons, 4);
+  }
+  await toggle.press("Enter");
+  const folded = group.locator(".kn-question-group-reveal");
+  assert.equal(await folded.evaluate(el => el.inert), true);
+  assert.equal(await group.getByRole("checkbox").count(), 1);
+  await folded.evaluate(el => el.querySelector("input").focus());
+  assert.equal(await toggle.evaluate(el => el.getRootNode().activeElement === el), true);
+  // Reverse in mid-transition, then use the other keyboard activation path.
+  await toggle.press("Space");
+  assert.equal(await group.getByRole("checkbox").count(), 3);
+  assert.equal(await folded.evaluate(el => el.inert), false);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  await toggle.click();
+  assert.equal(await folded.evaluate(el => el.getBoundingClientRect().height), 0);
+  await toggle.click();
+  assert.ok(await folded.evaluate(el => el.getBoundingClientRect().height > 0));
+  await page.locator("#app").evaluate(el => { el.style.width = "320px"; });
+  await pane.locator(".kn-questions-head button").click();
+  const submit = pane.locator("form button[type=submit]");
+  await submit.waitFor();
+  assert.ok(await submit.evaluate(el => el.getBoundingClientRect().bottom <= el.closest(".kn-questions").getBoundingClientRect().bottom),
+    "the add button is visible without scrolling the form");
+});
+
+test("reduced motion, search highlighting and the empty graph keep keyboard and pointer access", async t => {
+  const page = await panel(t);
+  await page.emulateMedia({reducedMotion:"reduce"});
+  const field = page.locator(".kn-search-field");
+  await field.fill("向量");
+  const result = page.locator(".kn-search-item.is-active");
+  assert.equal(await result.locator("mark").innerText(), "向量");
+  assert.equal(await result.locator(".kn-search-item-title").textContent(), "词向量");
+  assert.equal(await page.locator(".kn-search-list").evaluate(el => getComputedStyle(el).animationName), "none");
+  await field.press("Escape");
+  await menu(page);
+  assert.equal(await page.locator(".kn-menu").evaluate(el => getComputedStyle(el).animationName), "none");
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => {
+    window.respond = req => req.kind === "get"
+      ? {ok:true,library:{root:req.root,libraryId:req.root},nodes:[],edges:[],revision:1,goals:[],understanding:{}} : null;
+    window.scope("D:/empty");
+  });
+  const illustration = page.locator(".kn-empty-mark");
+  await illustration.waitFor();
+  assert.equal(await page.locator(".universe-status:visible, .universe-hint:visible").count(), 0);
+  const rect = await illustration.boundingBox();
+  await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2, {button:"right"});
+  await page.getByRole("menuitem", {name:/独立节点/}).click();
+  assert.equal(await page.locator(".kn-prompt").evaluate(el => getComputedStyle(el).animationName), "none");
+  await page.locator(".kn-prompt-input").press("Escape");
+  await page.locator(".kn-prompt").waitFor({state:"detached"});
+});
+
+test("a narrow proposal shows its count without a locale service and distinguishes undo from dismiss", async t => {
+  const page = await panel(t);
+  await page.setViewportSize({width:320,height:560});
+  await page.evaluate(() => {
+    document.body.style.margin = "0";
+    document.getElementById("app").style.cssText = "width:320px;height:560px";
+    let applied = false;
+    window.respond = req => {
+      if (req.kind === "list-plans" && req.root === "D:/review") {
+        return {ok:true, plans:[{
+          id:"proposal", createdAt:Date.now(), applied, createdCount:applied ? 1 : 0,
+          summary:"学习注意力机制", itemCount:2,
+          items:["词向量", "缩放点积"].map((title,i) => ({id:"item"+i, title, fromId:"n0", reuse:i === 0})),
+        }]};
+      }
+      if (req.kind === "apply-plan") {
+        applied = true;
+        return {ok:true, created:[{title:"缩放点积"}], reused:[{title:"词向量"}]};
+      }
+    };
+    window.scope("D:/review");
+  });
+  const proposal = page.locator(".kn-pdialog");
+  assert.equal(await proposal.locator(".kn-pdialog-cardtitle").innerText(), "2 条");
+  assert.ok(await proposal.locator(".kn-pdialog-body").evaluate(el => el.scrollWidth <= el.clientWidth));
+  const positions = await proposal.locator(".kn-pdialog-actions").evaluate(row =>
+    [...row.children].map(element => element.getBoundingClientRect().top));
+  assert.ok(positions[0] < positions[1], "on small screens the hint is on its own row");
+  assert.equal(positions[1], positions[2], "both decisions are on the same row");
+  await proposal.locator(".kn-pdialog-btn.is-primary").click();
+  await proposal.waitFor({state:"detached"});
+  const receipt = page.locator(".kn-plan-card");
+  assert.match(await receipt.innerText(), /撤销会删除这些节点的笔记文件/);
+  await receipt.getByRole("button", {name:"关闭操作提示"}).click();
+  await receipt.waitFor({state:"detached"});
+  assert.equal(await page.evaluate(() => window.requests.some(r => ["discard-plan","undo-plan"].includes(r.kind))), false);
 });

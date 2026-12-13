@@ -950,31 +950,56 @@
 .kn-editor-content > .kn-editor-body { min-width: 0; }
 .kn-question-toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-text); }
 .kn-question-toggle { white-space: nowrap; }
-.kn-questions { flex: 0 0 min(33%, 330px); min-width: 230px; min-height: 0; overflow: auto; padding: 12px; border-inline-start: 1px solid var(--line); background: var(--canvas); overscroll-behavior: contain; scrollbar-width: thin; }
-.kn-questions-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.kn-questions {
+  flex: 0 0 clamp(264px, 37%, 348px);
+  min-width: 248px;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+  border-inline-start: 1px solid var(--line);
+  background: var(--kn-aside);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.kn-questions-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px 8px; padding: 0 2px 3px; }
+.kn-questions-head strong, .kn-questions .kn-questions-head button { display: inline-flex; gap: 5px; align-items: center; }
+.kn-questions-head strong { color: var(--text); font-weight: 600; }
+.kn-questions-head strong .kn-glyph { color: var(--accent-text); }
 .kn-questions-head small { grid-column: 1 / -1; line-height: 1.55; }
-.kn-questions :is(small, p) { color: var(--muted); font-size: 12px; }
+.kn-questions :is(small, p) { color: var(--secondary); font-size: 12px; }
+.kn-questions > p[role="status"] { padding: 18px; text-align: center; line-height: 1.7; overflow-wrap: anywhere; }
 .kn-questions ul { margin: 0; padding: 0; list-style: none; }
-.kn-question-row { display: flex; align-items: center; gap: 4px; min-height: 40px; }
-.kn-question-row + .kn-question-row { border-top: 1px solid var(--line); }
-.kn-question-row label { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; cursor: pointer; }
+.kn-question-row { display: flex; align-items: center; gap: 5px; min-height: 36px; border-radius: 6px; padding-inline: 5px 1px; }
+.kn-question-row:has(label:hover) { background: var(--accent-faint); }
+.kn-question-row label { flex: 1; display: flex; align-items: center; gap: 9px; min-width: 0; padding: 7px 0; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; cursor: pointer; }
 .kn-question-row label:hover { color: var(--accent-text); }
-.kn-question-row label:has(:checked) { color: var(--muted); }
+.kn-question-row label:has(:checked) { color: var(--secondary); }
 .kn-question-row input { width: 15px; height: 15px; margin: 0; flex: none; accent-color: var(--accent); }
 .kn-questions button, .kn-question-toggle { padding: 4px 8px; border: 0; border-radius: 6px; color: inherit; background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
 .kn-questions button:hover:not(:disabled), .kn-question-toggle:hover { background: var(--accent-soft); }
 .kn-questions button:disabled { opacity: .5; cursor: default; }
-.kn-questions-head button, .kn-question-form button[type="submit"] { background: var(--accent-soft); color: var(--accent-text); }
+.kn-questions .kn-questions-head button {
+  background: var(--accent-soft); color: var(--accent-text); padding: 5px 9px 5px 7px; border-radius: 7px; font-weight: 500;
+}
+.kn-questions .kn-questions-head button:hover:enabled { background: color-mix(in srgb, var(--accent) 17%, transparent); }
+.kn-questions .kn-question-form button[type="submit"] { background: var(--accent); color: var(--on-accent); padding-inline: 14px; }
+.kn-questions .kn-question-form button[type="submit"]:hover:enabled { background: var(--accent-hover); }
 .kn-questions .kn-question-actions { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; color: var(--secondary); }
 .kn-question-actions:has(+ :popover-open) { color: var(--accent-text); background: var(--accent-soft); }
-.kn-question-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; margin-block: 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
-.kn-question-form label { display: grid; gap: 5px; font-size: 12px; }
-.kn-question-form input { width: 100%; min-width: 0; box-sizing: border-box; padding: 7px 8px; border: 1px solid var(--border); border-radius: 6px; color: inherit; background: var(--canvas); font: inherit; }
-.kn-question-form input:focus-visible { outline-offset: 0; }
-.kn-question-form button { min-height: 28px; }
-.kn-question-form > div { display: flex; justify-content: flex-end; gap: 4px; }
-.kn-question-menu { position: fixed; inset: auto; position-area: bottom span-left; position-try-fallbacks: flip-block; margin: 4px 0; width: min(220px, calc(100vw - 16px)); padding: 4px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); box-shadow: var(--shadow-soft); }
-.kn-question-menu button { display: block; width: 100%; padding: 6px 8px; text-align: start; }
+.kn-question-form {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px;
+  padding: 12px; margin-block: 9px; border: 1px solid var(--line);
+  border-radius: 11px; background: var(--surface); box-shadow: var(--kn-lift);
+}
+.kn-question-form label { display: grid; gap: 5px; font-size: 12px; font-weight: 500; }
+.kn-question-form input {
+  width: 100%; min-width: 0; box-sizing: border-box; padding: 7px 9px; border: 1px solid var(--border);
+  border-radius: 7px; color: inherit; background: var(--canvas); font: inherit; font-weight: 400;
+}
+.kn-question-form button { min-height: 30px; }
+.kn-question-form > div { display: flex; justify-content: flex-end; gap: 6px; }
+.kn-question-menu { position: fixed; inset: auto; position-area: bottom span-left; position-try-fallbacks: flip-block; margin: 4px 0; width: min(220px, calc(100vw - 16px)); padding: 5px; border: 1px solid var(--line); border-radius: 11px; color: var(--text); background: var(--surface); box-shadow: var(--shadow-soft); }
+.kn-question-menu button { display: block; width: 100%; padding: 8px 10px; text-align: start; }
 .kn-question-menu small { display: block; overflow-wrap: anywhere; }
 .kn-question-menu hr { margin: 2px 4px; border: 0; border-top: 1px solid var(--line); }
 .kn-question-menu .kn-question-delete, .kn-question-error { color: var(--danger); }
@@ -985,19 +1010,24 @@
  * 二级 = 具体疑问 ✓。视觉上像"文件夹 + 行"：一级是一行（可折叠 / 有进度 / 有完成勾选 ✓），
  * 二级缩进挂在它下面，中间一条细线表示从属 ✓（照样只用主题 token ✓）。
  */
-.kn-question-group { margin-top: 9px; }
+.kn-question-group {
+  margin-top: 9px; padding: 3px; border-radius: 11px;
+  border: 1px solid var(--line); background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 3%);
+}
+.kn-question-group:focus-within { border-color: color-mix(in srgb, var(--accent) 28%, var(--line)); }
 .kn-question-group-head {
   display: flex; align-items: center; gap: 3px; min-height: 34px;
-  padding: 3px; border-radius: 7px;
-  background: color-mix(in srgb, var(--secondary) 7%, transparent);
+  padding: 3px 1px; border-radius: 7px;
 }
-.kn-question-group-head:hover { background: color-mix(in srgb, var(--secondary) 11%, transparent); }
+.kn-question-group-head:hover { background: var(--kn-subtle); }
 .kn-questions .kn-question-group-toggle {
   display: grid; place-items: center; flex: none;
   width: 22px; height: 26px; padding: 0; border: 0; border-radius: 5px;
   color: var(--dsw-alias-label-secondary); background: transparent; cursor: pointer;
 }
 .kn-question-group-toggle:hover { background: var(--accent-soft); }
+.kn-question-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .kn-question-group-title {
   flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 4px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -1011,13 +1041,35 @@
 }
 .kn-questions button.kn-question-group-title:hover { color: var(--accent-text); }
 .kn-questions .kn-question-group-progress {
-  flex: none; color: var(--secondary); font-size: 11px; font-variant-numeric: tabular-nums;
-  padding: 2px 5px; background: var(--surface); border-radius: 5px;
+  display: inline-flex; flex: none; align-items: center; gap: 4px;
+  padding: 2px 4px; font-size: 11px; line-height: 1.4;
+  color: var(--secondary); font-variant-numeric: tabular-nums;
 }
-.kn-question-group-head[data-complete="true"] .kn-question-group-progress { color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
+.kn-question-group-progress svg { color: var(--accent); }
+.kn-question-group-head[data-complete="true"] .kn-question-group-progress,
+.kn-question-group-head[data-complete="true"] .kn-question-group-progress svg { color: var(--kn-positive); }
 .kn-question-group-check { display: grid; place-items: center; flex: none; padding: 2px; cursor: pointer; }
 .kn-question-group-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--dsw-alias-state-success-primary); cursor: pointer; }
 .kn-questions .kn-question-group-actions { width: 24px; height: 26px; }
+/* Keep native keyboard, screen reader and high-contrast behavior. */
+@media (forced-colors: none) {
+  .kn-questions input[type="checkbox"] {
+    --check: var(--accent);
+    appearance: none; display: grid; place-content: center; flex: none;
+    width: 15px; height: 15px; margin: 0; border-radius: 4px;
+    background: var(--surface); border: 1px solid color-mix(in srgb, var(--secondary) 44%, var(--border));
+    cursor: pointer;
+  }
+  .kn-question-group-check input[type="checkbox"] { --check: var(--kn-positive); }
+  .kn-questions input[type="checkbox"]:checked { background: var(--check); border-color: var(--check); }
+  .kn-questions input[type="checkbox"]::before {
+    content: ""; width: 8px; height: 5px; border: solid var(--on-accent); border-width: 0 0 1.6px 1.6px;
+    transform: translateY(-1px) rotate(-45deg) scale(.5); opacity: 0;
+  }
+  .kn-questions input[type="checkbox"]:checked::before { transform: translateY(-1px) rotate(-45deg); opacity: 1; }
+  .kn-questions label:hover input[type="checkbox"]:enabled { border-color: var(--check); box-shadow: 0 0 0 3px color-mix(in srgb, var(--check) 10%, transparent); }
+  .kn-questions input[type="checkbox"]:disabled { cursor: default; }
+}
 .kn-question-group-head[data-processed="true"] .kn-question-group-title { color: var(--muted); }
 .kn-question-nudge {
   margin: 4px 4px 2px 24px; padding: 6px 8px; border-radius: 6px;
@@ -1025,10 +1077,14 @@
   background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 14%, transparent);
   font-size: 11px; line-height: 1.5;
 }
-.kn-question-group-body { min-width: 0; }
+.kn-question-group-reveal { display: grid; grid-template-rows: 1fr; }
+.kn-question-group-reveal[aria-hidden="true"] { grid-template-rows: 0fr; opacity: 0; }
+.kn-question-group-body { min-width: 0; min-height: 0; overflow: clip; }
+.kn-question-group-body :is(input, button):focus-visible { outline-offset: -1px; }
 .kn-question-group-flat { margin-top: 2px; }
 .kn-question-group-body > ul {
-  margin: 2px 0 0 13px; padding: 0 0 0 10px;
+  margin: 0 2px 4px 12px;
+  padding: 0 0 0 6px;
   border-inline-start: 1px solid var(--line);
   list-style: none;
 }
@@ -1041,7 +1097,8 @@
 
 @container (max-width: 730px) {
   .kn-editor-content { flex-direction: column; }
-  .kn-questions { order: -1; flex: 0 0 auto; min-width: 0; max-height: 43%; border-inline-start: 0; border-bottom: 1px solid var(--line); }
+  .kn-questions { order: -1; flex: 0 0 auto; min-width: 0; max-height: min(56%, 320px); padding: 12px; border-inline-start: 0; border-bottom: 1px solid var(--line); }
+  .kn-questions:has(.kn-question-form) { max-height: min(74%, 368px); }
 }
 
 /* ===================== 表格操作：一个入口 + 按需弹出（`design/node-editor-design-implementation-review.md` P2 / `table-interaction-and-row-column-functions-review.md` P2a） ===================== */
@@ -1535,7 +1592,19 @@
   box-shadow: none;
   backdrop-filter: none;
 }
-.kn-root-fill .universe-hint { opacity: .55; font-size: 11.5px; }
+.kn-root-fill .universe-hint {
+  color: var(--secondary); opacity: .84; font-size: 11.5px;
+  white-space: normal; max-width: calc(100% - 32px); line-height: 1.6; text-wrap: pretty;
+}
+.kn-root-fill .universe-status { max-width: calc(100% - 32px); white-space: normal; }
+.kn-root-fill .universe-status .statuslight { flex: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+.kn-root-fill .universe-label {
+  /* The node and line layers move underneath the labels. Keep glyphs sharp even on crossings. */
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2.5px var(--surface);
+  text-shadow: 0 0 3px var(--surface);
+}
+.kn-root-fill .universe-label.is-selected { font-weight: 600; }
 .kn-root-fill .graph,
 .kn-root-fill .graph-space,
 .kn-root-fill .universe { border-top: 0; background: transparent; }
@@ -1676,7 +1745,7 @@
 /* 落地回执右上角的「立刻收起」：不想等那 10 秒就点它 ✓ */
 .kn-plan-dismiss { appearance: none; border: 0; background: transparent; color: inherit; width: 20px; height: 20px; border-radius: 6px; font: inherit; font-size: 14px; line-height: 1; cursor: pointer; opacity: .7; }
 .kn-plan-dismiss:hover { background: color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent); opacity: 1; }
-.kn-plan-summary { font-size: 12px; opacity: .8; }
+.kn-plan-summary { font-size: 12px; color: var(--secondary); line-height: 1.6; overflow-wrap: anywhere; }
 .kn-plan-items { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }
 .kn-plan-item { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .kn-plan-item-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1685,14 +1754,22 @@
 .kn-plan-actions { display: flex; align-items: center; gap: 8px; margin-top: 2px; }
 .kn-plan-hint { font-size: 11px; opacity: .55; }
 .kn-plan-note { font-size: 12px; opacity: .85; }
-.kn-plan-error { font-size: 12px; color: var(--dsw-alias-state-idle-primary); }
+.kn-plan-error { font-size: 12px; color: var(--danger); overflow-wrap: anywhere; }
 
-/* 空库提示：浮在画布上方，但**不拦截鼠标**（否则右键又点不动了） */
+/* Empty space remains a right-click target, including the illustration. */
 .kn-empty-hint {
-  position: absolute; left: 0; right: 0; top: 0;
-  padding: 10px 12px; text-align: center;
-  pointer-events: none;
+  position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: 16px 24px min(12cqw, 56px); gap: 6px;
+  color: var(--text); font-weight: 600; font-size: 15px; text-align: center;
 }
+.kn-empty-hint .kn-dim { color: var(--secondary); font-size: 12px; font-weight: 400; }
+.kn-empty-mark {
+  display: grid; place-items: center; width: 68px; height: 68px; border-radius: 50%; margin-bottom: 12px;
+  color: var(--accent-text); background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  box-shadow: 0 0 0 10px var(--accent-faint);
+}
+.kn-graph:has(.kn-empty-hint) :is(.universe-status, .universe-hint) { visibility: hidden; }
 
 /* 危险按钮（彻底删除）：红字描边，视觉上与"备份删除"分得开 */
 .kn-modal-btn.is-danger {
@@ -2265,17 +2342,22 @@
   font-size: 11.5px;
 }
 
-/* UI polish: consistent surfaces and spacing, with room for long node titles. */
+/* Component colors follow the active DSH theme in the shadow root. */
 .kn-root {
-  --shadow-soft: 0 4px 8px rgb(0 0 0 / 4%), 0 16px 40px rgb(0 0 0 / 12%);
+  --shadow-soft: 0 2px 6px rgb(0 0 0 / 4%), 0 12px 32px rgb(0 0 0 / 11%);
+  --kn-lift: 0 1px 2px rgb(0 0 0 / 4%), 0 4px 12px rgb(0 0 0 / 4%);
+  --kn-subtle: color-mix(in srgb, var(--text) 4%, transparent);
+  --kn-aside: color-mix(in srgb, var(--canvas) 82%, var(--surface-raised));
+  --kn-positive: var(--dsw-alias-state-success-primary);
+  --accent-hover: color-mix(in srgb, var(--accent) 87%, var(--text));
+  --kn-focus: 0 0 0 3px var(--accent-soft);
+  --kn-ease: cubic-bezier(.2, .75, .25, 1);
   font-family: inherit;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
 }
-
-.kn-root :where(button, input) {
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
-}
+.kn-glyph { display: inline-block; flex: none; vertical-align: middle; pointer-events: none; }
+.kn-root :where(button, input) { -webkit-tap-highlight-color: transparent; }
 
 .kn-root :where(button, input):focus-visible {
   outline: 2px solid var(--accent);
@@ -2293,13 +2375,18 @@
 .kn-root-fill .kn-head-panel { padding-inline: 8px; }
 .kn-search { gap: 6px; }
 .kn-search-field:focus-visible { outline: none; }
-.kn-search-box { border-radius: 8px; background: var(--canvas); }
-.kn-search-box:hover { border-color: color-mix(in srgb, var(--secondary) 40%, var(--border)); }
-.kn-search-box:focus-within {
-  outline: 1px solid var(--accent);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-faint);
+.kn-search-box {
+  border-radius: 8px; border-color: var(--line); background: var(--kn-aside);
+  padding-inline: 9px 7px;
 }
+.kn-search-box:hover { border-color: var(--border); }
+.kn-search-box:focus-within {
+  outline: none; border-color: var(--accent); background: var(--surface); box-shadow: var(--kn-focus);
+}
+.kn-search-box:focus-within > svg { color: var(--accent-text); }
+.kn-search-field { caret-color: var(--accent); }
+.kn-search > button:enabled { color: var(--accent-text); background: var(--accent-faint); }
+.kn-search > button:disabled { opacity: .58; }
 .kn-refresh-error {
   display: flex; align-items: center; flex: none; gap: 8px; padding: 5px 10px;
   font-size: 12px; color: var(--danger); border-bottom: 1px solid var(--line);
@@ -2312,19 +2399,40 @@
   @keyframes kn-refresh { to { transform: rotate(360deg); } }
 }
 .kn-search-list {
-  top: calc(100% + 6px);
-  padding: 5px;
-  border-radius: 10px;
-  background: var(--surface);
-  box-shadow: var(--shadow-soft);
+  top: calc(100% + 6px); padding: 5px;
+  border-color: var(--line); border-radius: 11px; background: var(--surface);
+  box-shadow: var(--shadow-soft); scroll-padding: 5px;
 }
-.kn-search-item { min-height: 34px; padding: 7px 9px; border-radius: 6px; align-items: center; }
-.kn-search-item.is-active { background: var(--accent-soft); color: var(--text); box-shadow: inset 3px 0 var(--accent); }
-.kn-search-item-alias { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kn-search-empty { padding: 12px 9px; font-size: 12px; }
+.kn-search-item { min-height: 34px; padding: 6px 9px; border-radius: 7px; align-items: center; }
+.kn-search-item.is-active { background: var(--accent-soft); color: var(--text); }
+.kn-search-item .kn-glyph { color: var(--muted); }
+.kn-search-item.is-active .kn-glyph { color: var(--accent-text); }
+.kn-search-item .kn-glyph:last-child { opacity: 0; margin-left: auto; }
+.kn-search-item.is-active .kn-glyph:last-child { opacity: 1; }
+.kn-search-item-alias + .kn-glyph:last-child { margin-left: 0; }
+.kn-search-item-alias { max-width: 39%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--secondary); }
+.kn-search-empty { padding: 12px 9px; font-size: 12px; text-align: center; }
+.kn-search-item mark, .kn-prompt-suggest-item mark { background: none; color: var(--accent-text); font-weight: 600; }
+@container (max-width: 350px) {
+  .kn-search-item .kn-glyph:last-child { display: none; }
+  .kn-search-item { padding-inline: 6px; gap: 5px; }
+}
 
-.kn-sel { box-shadow: 0 2px 8px rgb(0 0 0 / 5%); }
-.kn-editor { box-shadow: var(--shadow-soft); }
+.kn-sel {
+  gap: 10px; padding: 6px 6px 6px 12px; border-radius: 12px;
+  box-shadow: var(--kn-lift); background: var(--surface);
+}
+.kn-sel-status { gap: 5px; padding: 2px 7px; }
+.kn-sel-status.is-todo { color: var(--secondary); background: var(--kn-subtle); }
+.kn-sel-status.is-todo .kn-sel-status-dot { background: var(--muted); }
+.kn-sel-edit {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 28px;
+  padding-inline: 9px; border: 0; font-weight: 500;
+  color: var(--accent-text); background: var(--accent-soft);
+}
+.kn-sel-edit:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.kn-graph:has(.kn-editor)::after { background: color-mix(in srgb, var(--canvas) 64%, transparent); }
+.kn-editor { box-shadow: var(--shadow-soft); border-color: var(--line); }
 .kn-graph:has(.kn-editor) :is(.universe-status, .universe-hint) { visibility: hidden; }
 
 /* Title and document actions stay on the first row; secondary actions get their
@@ -2332,11 +2440,13 @@
 .kn-editor-heading {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 10px 6px;
-  padding: 12px 14px 10px;
+  gap: 7px 4px;
+  padding: 11px 14px 10px;
   background: var(--surface);
 }
 .kn-editor-title { font-size: 14px; line-height: 24px; }
+.kn-editor-title .kn-glyph { margin-inline-end: 4px; color: var(--accent-text); }
+.kn-editor-close { display: grid; place-items: center; }
 .kn-editor-tools {
   position: relative;
   grid-row: 2;
@@ -2350,6 +2460,24 @@
 .kn-editor-tools > .kn-note-relations { position: static; margin-left: 0; gap: 2px; }
 .kn-editor-tools > .kn-node-conversations { margin-left: auto; }
 .kn-editor-tools .kn-understanding-button { min-height: 28px; padding: 3px 9px; font-size: 12px; }
+.kn-editor-tools .kn-understanding-button:hover:enabled { background: var(--kn-subtle); }
+.kn-editor-tools .kn-understanding-button[aria-pressed="true"], .kn-note-relations .kn-note-relation-understood {
+  color: var(--kn-positive); border-color: transparent;
+  background: color-mix(in srgb, var(--kn-positive) 11%, transparent);
+}
+.kn-editor-tools .kn-understanding-button[aria-pressed="true"] .kn-understanding-dot,
+.kn-note-relations .kn-note-relation-understood-dot { background: var(--kn-positive); }
+.kn-editor-tools :is(.kn-note-relations > button, .kn-question-toggle) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  border-radius: 7px; line-height: 18px;
+}
+.kn-editor-tools .kn-count { font-variant-numeric: tabular-nums; font-weight: 500; }
+.kn-editor-tools :is(.kn-note-relations, .kn-note-relations > button) { min-width: 0; max-width: 100%; }
+.kn-editor-tools .kn-note-relations > button > span { overflow: hidden; text-overflow: ellipsis; }
+@container (max-width: 399px) {
+  .kn-editor-tools .kn-note-relations > button .kn-glyph,
+  .kn-editor-tools > .kn-question-toggle .kn-glyph { display: none; }
+}
 .kn-editor-tools .kn-note-relations > button { min-height: 28px; padding: 4px 7px; font-size: 12px; }
 /*
  * **标题栏里的「学习疑问」= 同排「对话 / 前置 / 被依赖」那颗次级文字按钮** ✓
@@ -2367,6 +2495,13 @@
   border-left: 1px solid var(--line);
 }
 .kn-note-relations > button[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-text); }
+@container (min-width: 341px) and (max-width: 464px) {
+  .kn-editor-heading { padding-inline: 11px; }
+  .kn-editor-tools { gap: 3px; }
+  .kn-editor-tools .kn-note-relations > button, .kn-editor-tools > .kn-question-toggle { padding-inline: 4px; }
+  .kn-editor-tools .kn-understanding-button { padding-inline: 7px; }
+  .kn-editor-tools > .kn-note-relations:not(.kn-node-conversations) { padding-left: 3px; }
+}
 .kn-editor-close, .kn-editor-reveal { width: 28px; height: 28px; }
 .kn-editor-close { font-size: 18px; }
 .kn-editor-tools .kn-note-relations-popover {
@@ -2381,6 +2516,20 @@
 .kn-note-relations-head strong { font-size: 12px; font-weight: 600; }
 .kn-note-relations-head > button { width: 26px; height: 26px; padding: 0; font-size: 16px; }
 .kn-note-relations .kn-note-relation-item { padding: 8px; border-radius: 7px; overflow-wrap: anywhere; }
+.kn-note-relations:not(.kn-node-conversations) .kn-note-relation-item { display: flex; align-items: center; gap: 8px; }
+.kn-related-title { flex: 1; min-width: 0; }
+.kn-related-title small { display: block; margin-top: 2px; color: var(--secondary); font-size: 11px; }
+.kn-note-relations .kn-note-relation-understood { flex: none; margin: 0; }
+.kn-node-conversations .kn-note-relations-popover .kn-note-relations-add {
+  display: flex; align-items: center; gap: 8px; min-height: 34px;
+  padding: 7px 9px; border: none; border-radius: 7px; background: var(--accent-faint);
+}
+.kn-node-conversations .kn-note-relations-add + .kn-note-relations-add {
+  margin-top: 3px; background: transparent; color: var(--secondary);
+}
+.kn-node-conversations .kn-note-relations-popover .kn-note-relations-add:hover:enabled {
+  background: var(--accent-soft); color: var(--accent-text);
+}
 .kn-node-conversations .kn-note-relation-item > span { font-weight: 500; }
 .kn-node-conversations small { font-variant-numeric: tabular-nums; }
 .kn-node-chat-hint { padding: 6px 8px; margin: 0; line-height: 1.6; }
@@ -2396,11 +2545,16 @@
 .kn-editor-error { overflow-wrap: anywhere; line-height: 1.65; }
 
 @container (min-width: 720px) {
-  .kn-editor-heading { display: flex; gap: 8px; padding: 10px 14px; }
-  .kn-editor-tools { flex: none; flex-wrap: nowrap; }
+  .kn-editor-heading { display: flex; gap: 6px; padding: 11px 14px 11px 18px; }
+  .kn-editor-title { min-width: 72px; }
+  .kn-editor-tools { flex: 0 1 auto; flex-wrap: nowrap; margin-inline-end: 4px; }
+  .kn-editor-rich { padding-inline: clamp(18px, 3cqw, 40px); }
   .kn-editor-tools > .kn-node-conversations { margin-left: 0; }
 }
 @container (max-width: 340px) {
+  .kn-editor { inset: 7px; }
+  .kn-sel { gap: 6px; left: 10px; top: 10px; max-width: calc(100% - 20px); }
+  .kn-sel-edit { padding-inline: 7px; }
   .kn-editor-heading { padding-inline: 10px; }
   .kn-editor-tools { gap: 2px; }
   .kn-editor-tools .kn-understanding-button { padding-inline: 5px; font-size: 11px; }
@@ -2408,17 +2562,29 @@
   .kn-editor-tools .kn-note-relations > button,
   .kn-editor-tools > .kn-question-toggle { padding-inline: 3px; font-size: 11px; }
   .kn-questions { padding: 9px 10px; }
+  .kn-questions-head small { font-size: 11px; }
+  .kn-question-group-head { gap: 1px; }
+  .kn-question-group-progress svg { display: none; }
 }
 @container (max-width: 600px) {
   .kn-graph:has(.kn-sel) .universe-status { top: 60px; }
 }
 
-.kn-prompt-backdrop { overflow-y: auto; }
-.kn-prompt { flex: none; padding: 18px; border-radius: 14px; box-shadow: var(--shadow-soft); }
-.kn-prompt-title { font-size: 15px; line-height: 1.5; }
-.kn-prompt-body { margin-top: 5px; font-size: 12px; line-height: 1.65; }
+.kn-prompt-backdrop {
+  overflow-y: auto; overscroll-behavior: contain;
+  padding-top: clamp(24px, 11vh, 68px); background: rgb(10 20 38 / 14%);
+}
+.kn-prompt { flex: none; padding: 18px; border: 1px solid var(--line); border-radius: 15px; box-shadow: var(--shadow); }
+.kn-prompt-title { display: flex; align-items: center; gap: 8px; font-size: 15px; line-height: 1.5; }
+.kn-prompt-title .kn-glyph { color: var(--accent-text); }
+.kn-prompt-body { margin-top: 8px; font-size: 12px; line-height: 1.65; }
 .kn-prompt-input { min-height: 36px; margin-top: 14px; border-radius: 8px; }
-.kn-prompt-suggest { padding: 4px; border-radius: 8px; }
+.kn-prompt-suggest { padding: 4px; border-radius: 9px; background: var(--surface); max-height: 154px; }
+.kn-prompt-suggest-item .kn-glyph { margin-inline-end: 6px; vertical-align: -3px; color: var(--secondary); }
+.kn-prompt-suggest-item[data-active="true"] .kn-glyph, .kn-prompt-suggest-item[aria-selected="true"] .kn-glyph { color: var(--accent-text); }
+.kn-root :is(.kn-prompt-input, .kn-question-form input, .kn-note-relations-popover input):focus {
+  outline: none; box-shadow: var(--kn-focus); border-color: var(--accent); background: var(--surface);
+}
 .kn-prompt-suggest-item, .kn-note-relations button.kn-relation-choice {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px;
   padding: 6px 8px; border-radius: 6px; text-align: start;
@@ -2439,10 +2605,45 @@
   white-space: normal; overflow-wrap: anywhere;
 }
 .kn-prompt-actions { margin-top: 16px; flex-wrap: wrap; }
-.kn-prompt-btn { min-height: 32px; border-radius: 8px; }
+.kn-prompt-btn { min-height: 33px; border-radius: 8px; padding: 6px 14px; }
+.kn-prompt-primary:enabled { box-shadow: 0 2px 5px color-mix(in srgb, var(--accent) 17%, transparent); }
+.kn-prompt-primary:hover:enabled { background: var(--accent-hover); opacity: 1; }
 .kn-map-empty { gap: 8px; padding: 28px; }
 .kn-map-empty-hint { line-height: 1.7; }
 
-@media (prefers-reduced-motion: reduce) {
-  .kn-root :where(button, input) { transition: none; }
+/* Move only the small floating surfaces. Moving the ProseMirror ancestor
+   also moves its caret and floating tools during initial focus. */
+@media (prefers-reduced-motion: no-preference) {
+  .kn-root :where(button, input, .kn-search-box, .kn-question-row, .kn-question-group-head, .kn-question-group) {
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+  }
+  .kn-root :is(.kn-icon-btn, .kn-editor-close, .kn-sel-edit, .kn-prompt-btn, .kn-questions-head button) {
+    transition: background-color 140ms ease, color 140ms ease, scale 125ms var(--kn-ease);
+  }
+  .kn-root :is(.kn-icon-btn, .kn-editor-close, .kn-sel-edit, .kn-prompt-btn, .kn-questions-head button):enabled:active {
+    scale: .96;
+  }
+  .kn-question-group-toggle svg, .kn-questions input[type="checkbox"]::before {
+    transition: transform 165ms var(--kn-ease), opacity 120ms ease;
+  }
+  .kn-question-group-progress circle { transition: stroke-dashoffset 220ms var(--kn-ease); }
+  .kn-question-group-reveal { transition: grid-template-rows 180ms var(--kn-ease), opacity 135ms ease; }
+  .kn-root :is(.kn-search-item, .kn-search-item .kn-glyph, .kn-prompt-suggest-item) {
+    transition: background-color 85ms ease, color 85ms ease, opacity 85ms ease;
+  }
+  .kn-search-list, .kn-note-relations-popover, .kn-prompt, .kn-sel {
+    animation: kn-surface-in 155ms var(--kn-ease);
+  }
+  /* The browser positions these native popovers relative to a scrolling row. */
+  .kn-question-menu:popover-open { animation: kn-appear 125ms ease-out; }
+  .kn-editor, .kn-graph:has(.kn-editor)::after, .kn-prompt-backdrop,
+  .kn-questions, .kn-question-form, .kn-question-nudge, .kn-refresh-error {
+    animation: kn-appear 155ms var(--kn-ease);
+  }
+  @keyframes kn-surface-in { from { opacity: 0; translate: 0 -4px; } }
+  @keyframes kn-appear { from { opacity: 0; } }
+}
+@media (forced-colors: active) {
+  .kn-root :is(input, button):focus-visible, .kn-search-box:focus-within { outline: 2px solid Highlight; }
+  .kn-search-item.is-active, .kn-prompt-suggest-item[data-active="true"] { outline: 1px solid Highlight; }
 }

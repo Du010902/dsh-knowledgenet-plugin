@@ -155,9 +155,14 @@ test("question panel, source navigation, and prerequisite promotion in the built
   });
   const { page } = browser;
   try {
+    // Fit the chat, 700px editor fixture and file preview in the host window.
+    // Keep scrolling inside the actual panels. A scrolling test document can
+    // move the native popover anchor between hit testing and pointerdown.
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.addStyleTag({ content: (await readFile(new URL("../src/client/panel.css", import.meta.url), "utf8"))
       + '\n.milkdown > .milkdown-toolbar[data-show="true"] { display: flex !important; }' });
     await page.evaluate(() => window.mountQuestions());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight));
     const editor = page.locator(".kn-editor");
     const toggle = editor.getByRole("button", { name: "学习疑问", exact: true });
     await toggle.waitFor();

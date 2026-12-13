@@ -14,6 +14,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { makeTranslator } from "./card-model.ts";
+import { GraphPanelIcon } from "./PanelIcon.tsx";
+import { MatchText, UiIcon } from "./PanelDetails.tsx";
 
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
 import { CandidateDialog, ConfirmDialog, type PrerequisiteCandidate } from "./ConfirmDialog.tsx";
@@ -79,25 +81,30 @@ export function graphMenuCss(): string {
      * 菜单必须在遮罩之上（遮罩只负责点外面关闭）。
      */
     ".kn-menu {",
-    "  position: fixed; z-index: 10002; min-width: min(168px, calc(100vw - 16px)); padding: 4px;",
+    "  position: fixed; z-index: 10002; min-width: min(184px, calc(100vw - 16px)); padding: 5px;",
     "  box-sizing: border-box; max-width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; overscroll-behavior: contain;",
-    "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px;",
+    "  border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px;",
     "  background: var(--dsw-alias-bg-layer-1);",
     "  color: var(--dsw-alias-label-primary);",
     "  box-shadow: 0 4px 8px rgb(0 0 0 / 4%), 0 16px 40px rgb(0 0 0 / 12%); font-size: 12.5px; }",
     ".kn-menu-title {",
-    "  padding: 5px 10px 6px; font-size: 11px;",
+    "  padding: 6px 10px 8px; font-size: 12px; font-weight: 500;",
     "  color: var(--dsw-alias-label-secondary);",
-    "  border-bottom: 1px solid var(--dsw-alias-border-l2);",
+    "  border-bottom: 1px solid var(--dsw-alias-border-l1);",
     "  margin-bottom: 4px; max-width: 240px; overflow: hidden;",
     "  text-overflow: ellipsis; white-space: nowrap; }",
     ".kn-menu-item {",
-    "  display: block; width: 100%; text-align: left; padding: 6px 10px;",
-    "  border: 0; border-radius: 6px; background: transparent; color: inherit;",
-    "  font: inherit; cursor: pointer; overflow-wrap: anywhere; min-height: 32px; }",
+    "  display: flex; align-items: center; gap: 9px; width: 100%; text-align: start; padding: 6px 10px;",
+    "  border: 0; border-radius: 7px; background: transparent; color: inherit;",
+    "  font: inherit; cursor: pointer; overflow-wrap: anywhere; min-height: 34px; }",
+    ".kn-menu-item svg { flex: none; pointer-events: none; color: var(--dsw-alias-label-secondary); }",
     ".kn-menu-item:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); }",
-    ".kn-menu-item:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; background: var(--kn-hover); }",
+    ".kn-menu-item:focus-visible { outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: -1px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent); }",
+    ".kn-menu-item:is(:hover, :focus-visible):not(.is-danger) svg { color: var(--dsw-alias-brand-primary); }",
     ".kn-menu-item.is-danger { color: var(--dsw-alias-state-error-primary); }",
+    ".kn-menu-item.is-danger svg { color: inherit; }",
+    ".kn-menu-item.is-danger:is(:hover,:focus-visible) { background: color-mix(in srgb, currentColor 8%, transparent); outline-color: currentColor; }",
+    ".kn-menu-item + .kn-menu-item.is-danger { margin-top: 5px; }",
     ".kn-modal-input {",
     "  box-sizing: border-box; width: 100%; margin-top: 10px; padding: 6px 9px;",
     "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px;",
@@ -114,7 +121,7 @@ export function graphMenuCss(): string {
     ".kn-modal-backdrop { position: fixed; inset: 0; z-index: 10001; display: flex;",
     "  align-items: center; justify-content: center; padding: 16px;",
     "  background: rgba(0, 0, 0, 0.28); }",
-    ".kn-modal { box-sizing: border-box; width: min(420px, 100%); padding: 16px;",
+    ".kn-modal { box-sizing: border-box; width: min(420px, 100%); padding: clamp(14px, 4vw, 20px);",
     "  max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain;",
     "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px;",
     "  background: var(--dsw-alias-bg-layer-1);",
@@ -143,6 +150,13 @@ export function graphMenuCss(): string {
     "  border-color: transparent; color: var(--dsw-alias-bg-layer-1);",
     "  background: var(--dsw-alias-brand-primary); }",
     ".kn-modal-primary:hover { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 88%, var(--dsw-alias-label-primary)); }",
+    "@media (prefers-reduced-motion: no-preference) {",
+    "  .kn-menu, .kn-modal-backdrop { animation: kn-portal-in 125ms ease-out; }",
+    "  .kn-modal { animation: kn-dialog-in 170ms cubic-bezier(.2,.75,.25,1); }",
+    "  .kn-menu-item, .kn-modal-btn, .kn-candidate { transition: background-color 100ms ease, border-color 100ms ease; }",
+    "  @keyframes kn-portal-in { from { opacity: 0; } }",
+    "  @keyframes kn-dialog-in { from { translate: 0 5px; } }",
+    "}",
   ].join("\n");
 }
 
@@ -221,7 +235,7 @@ function PromptDialog(props: {
         }
       }}>
       <div className="kn-prompt" role="dialog" aria-busy={props.busy} aria-label={props.title} onClick={(event) => { event.stopPropagation(); }}>
-        <div className="kn-prompt-title">{props.title}</div>
+        <div className="kn-prompt-title"><UiIcon name={props.suggestions ? "link" : "plus"} size={18} />{props.title}</div>
         <div className="kn-prompt-body">{props.hint}</div>
         <input
           className="kn-prompt-input"
@@ -264,9 +278,9 @@ function PromptDialog(props: {
                 onMouseDown={(event) => { event.preventDefault(); }}
                 onClick={() => choose(node)}
               >
-                <span>{node.title}</span>
+                <span><UiIcon name="note" size={15} /><MatchText text={node.title} query={value} /></span>
                 {duplicates.has(node.title) ? <small>{nodeDetail(node)}</small> : via === "alias" ? <small>{matched}</small> : null}
-                {selectedId === node.id ? <span aria-hidden="true">✓</span> : null}
+                {selectedId === node.id ? <UiIcon name="check" size={15} /> : null}
               </button>
             ))}
           </div>
@@ -645,7 +659,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
                   report("canvas-menu-create", {});
                 }}
               >
-                {props.copy.createIndependentNode ?? tr("createIndependentNode")}
+                <UiIcon name="plus" />{props.copy.createIndependentNode ?? tr("createIndependentNode")}
               </button>
             ) : menu.kind === "node" ? (
               <>
@@ -665,7 +679,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
                     props.onEditNote?.(nodeId);
                   }}
                 >
-                  {props.copy.editNote ?? tr("editNote")}
+                  <UiIcon name="edit" />{props.copy.editNote ?? tr("editNote")}
                 </button>
                 {/*
                  * 「进入节点群」：用户 2026-10-30 追加要求——入口放在**节点右键菜单**里；
@@ -681,7 +695,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
                       props.onViewGroups?.(nodeId);
                     }}
                   >
-                    {props.copy.viewGroups ?? tr("viewGroups")}
+                    <GraphPanelIcon />{props.copy.viewGroups ?? tr("viewGroups")}
                   </button>
                 )}
                 <button
@@ -693,7 +707,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
                     setPrompt({ fromId, x: menu.x, y: menu.y });
                   }}
                 >
-                  {props.copy.addPrerequisite}
+                  <UiIcon name="link" />{props.copy.addPrerequisite}
                 </button>
                 {/*
                  * 节点菜单里**不**放「创建节点」：在节点上右键的意图几乎总是"给这个节点加前置"，
@@ -702,7 +716,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
                  */}
                 {/*
                  * 删除当前节点：**直接删掉那个 markdown**（v3 没有"移除身份/保留文件夹"那一层），
-                 * 用户的文件夹与笔记一个不动——所以确认框里要把这点说清楚，别让用户以为文件会没。
+                 * 确认框提示该操作不可恢复。
                  */}
                 <button
                   type="button"
@@ -713,7 +727,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
                     setConfirmRemoveNode({ nodeId, label: titleOf(nodeId) });
                   }}
                 >
-                  {props.copy.removeNode}
+                  <UiIcon name="trash" />{props.copy.removeNode}
                 </button>
               </>
             ) : (
@@ -727,7 +741,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
                   setConfirmRemove({ fromId: edge?.fromId ?? "", edgeId, label: `${titleOf(edge?.toId)} → ${titleOf(edge?.fromId)}` });
                 }}
               >
-                {props.copy.removeRelation}
+                <UiIcon name="trash" />{props.copy.removeRelation}
               </button>
             )}
           </div>

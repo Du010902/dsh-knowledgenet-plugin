@@ -42,7 +42,8 @@ import { libraryKeyOf } from "./view-cache.ts";
 import { forgetOpenEditor, openEditorNode, rememberOpenEditor } from "./open-editor.ts";
 import { draftKey, forgetDraft, leaveLabels } from "./node-document-state.ts";
 import { RELAYOUT_EVENT } from "./interior-controller.ts";
-import { BackArrowIcon, RefreshRingIcon, RelayoutTreeIcon, SearchGlyphIcon, SubmitArrowIcon } from "./PanelIcon.tsx";
+import { BackArrowIcon, GraphPanelIcon, RefreshRingIcon, RelayoutTreeIcon, SearchGlyphIcon, SubmitArrowIcon } from "./PanelIcon.tsx";
+import { MatchText, UiIcon } from "./PanelDetails.tsx";
 import { duplicateTitles, nodeDetail, rankNodes, revealOption, type NodeMatch, type SearchableNode } from "./node-search.ts";
 import { ShadowPanel } from "./shadow.tsx";
 import { pickWorkspacePath, resolvePanelTarget } from "./workspace-path.ts";
@@ -127,17 +128,21 @@ const LITERAL: Record<string, string> = {
   counts: "节点 {n} · 依赖 {e}",
   truncated: "（已截断显示）",
   /* 提案审阅弹窗（悬浮在聊天上的 portal ✓）：文案同时进中英词典 ✓ */
-  planPendingTitle: "agent 提交了一份提案",
+  planPendingTitle: "AI 提交的知识点提案",
   planTagCreate: "新建",
-  planTagReuse: "已存在·复用",
+  planTagReuse: "复用已有",
   planNothingSelected: "未勾选",
-  planDiscard: "取消这提案",
-  planHint: "只有你点击才会真正建节点；取消会把这份提案丢掉",
-  planAppliedTitle: "已按你的确认落地",
-  planCreatedCount: "本次新建 {n} 个节点（文件保留，可撤销）",
+  planDiscard: "丢弃提案",
+  planHint: "确认后才会创建节点，关闭将丢弃提案。",
+  planAppliedTitle: "已应用提案",
+  planCreatedCount: "新建了 {n} 个节点。撤销会删除这些节点的笔记文件。",
   planUndo: "撤销本次新建",
-  planUndoDone: "已撤销：{n} 个节点已删除（都是这次落地新建的）",
-  planClose: "取消这提案（丢弃它）",
+  planUndoDone: "已撤销，删除了本次新建的 {n} 个节点。",
+  planClose: "丢弃提案并关闭",
+  planReceiptClose: "关闭操作提示",
+  planItemCount: "{count} 条",
+  planApplyFailed: "应用提案失败",
+  planUndoFailed: "撤销失败",
   spaceFailed: "三维视图不可用；数据本身没问题，点「重试」或刷新面板再试。",
   workspaceHint: "面板跟随当前工作区：把这个知识库目录作为工作区打开，这里就会直接显示它。",
   nodeMenuTitle: "这个知识点",
@@ -1304,10 +1309,12 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
                     onMouseDown={(event) => { event.preventDefault(); }}
                     onClick={() => { focusSearchResult(index); }}
                   >
-                    <span className="kn-search-item-title">{hit.node.title}</span>
+                    <UiIcon name="note" size={15} />
+                    <span className="kn-search-item-title"><MatchText text={hit.node.title} query={searchQuery} /></span>
                     {/* 别名命中时把命中的那段别名也显示出来，用户才知道"为什么它会被列出来"✓ */}
                     {duplicates.has(hit.node.title) ? <span className="kn-search-item-alias">{nodeDetail(hit.node)}</span>
-                      : hit.via === "alias" ? <span className="kn-search-item-alias">{hit.matched}</span> : null}
+                      : hit.via === "alias" ? <span className="kn-search-item-alias"><MatchText text={hit.matched} query={searchQuery} /></span> : null}
+                    <UiIcon name="enter" size={14} />
                   </button>
                 ))}
               </div>
@@ -1359,6 +1366,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
           undo: t("planUndo"),
           undoDone: t("planUndoDone"),
           close: t("planClose"),
+          receiptClose: t("planReceiptClose"),
           applyFailed: t("planApplyFailed"),
           undoFailed: t("planUndoFailed"),
           itemCount: t("planItemCount"),
@@ -1423,6 +1431,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
              */}
             {graph.nodes.length === 0 ? (
               <div className="kn-msg kn-empty-hint">
+                <span className="kn-empty-mark"><GraphPanelIcon size={34} /></span>
                 <div>{t("noNodes")}</div>
                 <div className="kn-dim">{t("emptyHint")}</div>
               </div>
@@ -1486,7 +1495,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
                   className="kn-sel-edit"
                   onClick={() => { requestEdit({ kind: "open", nodeId: selectedNode.id }); }}
                 >
-                  {t("editNote")}
+                  <UiIcon name="edit" size={14} />{t("editNote")}
                 </button>
               </div>
             ) : null}

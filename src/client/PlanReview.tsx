@@ -85,6 +85,7 @@ export interface PlanReviewProps {
     undoDone?: string;
     /** 关闭弹窗（× / Esc / 点背景）的提示：与"取消"同一语义（丢弃 ✓） */
     close?: string;
+    receiptClose?: string;
     /** 落地失败时的兜底提示（宿主没给 message 才用 ✓） */
     applyFailed?: string;
     /** 撤销失败时的兜底提示（同上 ✓） */
@@ -110,18 +111,19 @@ type PostResult = { ok?: boolean; error?: { message?: string } } & Record<string
  * 这样守门测试（"组件字面兜底字典的键必须在中英词典里都有 ✓"）能一路盯住不漏翻译 ✓。
  */
 const LITERAL: Record<string, string> = {
-  planPendingTitle: "agent 提交了一份提案",
+  planPendingTitle: "AI 提交的知识点提案",
   planTagCreate: "新建",
-  planTagReuse: "已存在·复用",
+  planTagReuse: "复用已有",
   planNothingSelected: "未勾选",
-  planDiscard: "取消这提案",
-  planHint: "只有你点击才会真正建节点；取消会把这份提案丢掉",
-  planAppliedTitle: "已按你的确认落地",
-  planCreatedCount: "本次新建 {n} 个节点（文件保留，可撤销）",
+  planDiscard: "丢弃提案",
+  planHint: "确认后才会创建节点，关闭将丢弃提案。",
+  planAppliedTitle: "已应用提案",
+  planCreatedCount: "新建了 {n} 个节点。撤销会删除这些节点的笔记文件。",
   planUndo: "撤销本次新建",
-  planUndoDone: "已撤销：{n} 个节点已删除（都是这次落地新建的）",
-  planClose: "取消这提案（丢弃它）",
-  planApplyFailed: "落地失败",
+  planUndoDone: "已撤销，删除了本次新建的 {n} 个节点。",
+  planClose: "丢弃提案并关闭",
+  planReceiptClose: "关闭操作提示",
+  planApplyFailed: "应用提案失败",
   planUndoFailed: "撤销失败",
   planItemCount: "{count} 条",
 };
@@ -164,6 +166,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
     undo: props.copy?.undo ?? LITERAL.planUndo,
     undoDone: props.copy?.undoDone ?? LITERAL.planUndoDone,
     close: props.copy?.close ?? LITERAL.planClose,
+    receiptClose: props.copy?.receiptClose ?? LITERAL.planReceiptClose,
     applyFailed: props.copy?.applyFailed ?? LITERAL.planApplyFailed,
     undoFailed: props.copy?.undoFailed ?? LITERAL.planUndoFailed,
     itemCount: props.copy?.itemCount ?? LITERAL.planItemCount,
@@ -428,8 +431,8 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
               <button
                 type="button"
                 className="kn-plan-dismiss"
-                aria-label={copy.close}
-                title={copy.close}
+                aria-label={copy.receiptClose}
+                title={copy.receiptClose}
                 onClick={() => { freshlyApplied.delete(plan.id); setReceiptTick((value) => value + 1); }}
               >
                 ×

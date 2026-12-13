@@ -2,8 +2,9 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DocumentTarget } from "./node-document-client.ts";
 import { nodeConversations, PracticeLaunchError, type ConversationRecord, type ConversationState, type NodePractice } from "./node-conversations.ts";
 import { makeTranslator } from "./card-model.ts";
+import { CountLabel, UiIcon } from "./PanelDetails.tsx";
 
-const LITERAL = { nodeChats: "对话 {count}", nodeChatNew: "＋ 打开新对话", nodeChatEmpty: "还没有从此节点打开过对话", nodeChatLoading: "加载中…", nodeChatCreating: "创建中…", nodeChatClose: "关闭对话列表", nodeChatFailed: "操作失败，请重试", nodeChatHint: "只在当前节点记录这些对话", nodeChatArchived: "已归档", nodeChatArchivedHint: "已归档的对话不能在侧栏直接打开：先在左侧栏取消归档" };
+const LITERAL = { nodeChats: "对话 {count}", nodeChatNew: "打开新对话", nodeChatEmpty: "还没有从此节点打开过对话", nodeChatLoading: "加载中…", nodeChatCreating: "创建中…", nodeChatClose: "关闭对话列表", nodeChatFailed: "操作失败，请重试", nodeChatHint: "只在当前节点记录这些对话", nodeChatArchived: "已归档", nodeChatArchivedHint: "已归档的对话不能在侧栏直接打开：先在左侧栏取消归档" };
 const PRACTICE_ZH = {
   nodePracticeQuiz: "AI 提问",
   nodePracticeExplain: "自述理解",
@@ -120,15 +121,17 @@ export function NodeConversations(props: { nodeId: string; title?: string; targe
     return state === "hide" ? [] : [{ item, archived: state === "archived" }];
   });
   return <div className="kn-note-relations kn-node-conversations" ref={holder}>
-    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>{t("nodeChats", { count: rows.length })}</button>
+    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      <UiIcon name="chat" size={15} /><CountLabel text={t("nodeChats", { count: rows.length })} count={rows.length} />
+    </button>
     {open ? <div className="kn-note-relations-popover">
       <div className="kn-note-relations-head"><strong>{t("nodeChats", { count: rows.length })}</strong><button type="button" aria-label={t("nodeChatClose")} onClick={() => setOpen(false)}>×</button></div>
       {loading ? <div className="kn-editor-dim">{t("nodeChatLoading")}</div> : rows.length ? rows.map(({ item, archived }) => <button className="kn-note-relation-item" type="button" key={item.sessionId} disabled={busy || archived} title={archived ? t("nodeChatArchivedHint") : undefined} onClick={() => { try { props.onOpen(item.sessionId); setOpen(false); } catch (e) { setError(e instanceof Error ? e.message : t("nodeChatFailed")); } }}><span>{nodeConversations.title(item.sessionId)}</span><small>{new Date(item.createdAt).toLocaleString()}{archived ? ` · ${t("nodeChatArchived")}` : ""}</small></button>) : <div className="kn-editor-dim">{t("nodeChatEmpty")}</div>}
       {error || listError ? <div className="kn-editor-error" role="alert">{error || listError}</div> : null}
       <div className="kn-node-chat-hint">{t("nodeChatHint")}</div>
-      <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create(); }}>{t(busy ? "nodeChatCreating" : "nodeChatNew")}</button>
-      <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create("quiz"); }}>{t("nodePracticeQuiz")}</button>
-      <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create("explain"); }}>{t("nodePracticeExplain")}</button>
+      <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create(); }}><UiIcon name="plus" />{t(busy ? "nodeChatCreating" : "nodeChatNew")}</button>
+      <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create("quiz"); }}><UiIcon name="quiz" />{t("nodePracticeQuiz")}</button>
+      <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create("explain"); }}><UiIcon name="explain" />{t("nodePracticeExplain")}</button>
     </div> : null}
   </div>;
 }

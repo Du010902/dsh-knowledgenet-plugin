@@ -1,6 +1,7 @@
 import { NodeConversations } from "./NodeConversations.tsx";
 import { UnderstandingButton } from "./UnderstandingButton.tsx";
 import { NoteRelations } from "./NoteRelations.tsx";
+import { UiIcon } from "./PanelDetails.tsx";
 import { RevealInFileManager } from "./RevealInFileManager.tsx";
 import { NodeQuestions, type NoteQuestionDraft } from "./NodeQuestions.tsx";
 import type {
@@ -1064,6 +1065,7 @@ export function NodeDocumentEditor(props: {
        */}
       <div className="kn-editor-heading" title={`${t("editorHint")} · ${t("saveShortcut")}`}>
         <h2 className="kn-editor-title" title={title}>
+          <UiIcon name="note" size={17} />
           <span className="kn-editor-title-text">{title}</span>
           {/*
            * **未保存 = 标题右上角一个 `*`** ✓（底部那行提示撤掉之后，这是唯一的"未保存"标记 ✓）。
@@ -1085,7 +1087,7 @@ export function NodeDocumentEditor(props: {
           <NoteRelations nodeId={props.nodeId} graph={props.graph} understanding={props.understanding} target={props.target} onChanged={props.onRelationsChanged} onOpenNode={props.onOpenNode} t={props.t} selection={noteSelection} addRequest={addPrerequisiteRequest} openPrerequisitesRequest={openPrerequisitesRequest} />
           <button type="button" ref={questionsToggle} className="kn-question-toggle" aria-expanded={questionsOpen}
             aria-controls={questionsOpen ? questionsId : undefined} disabled={questionsBusy}
-            onClick={() => setQuestionsOpen(!questionsOpen)}>{t("questions")}</button>
+            onClick={() => setQuestionsOpen(!questionsOpen)}><UiIcon name="questions" size={15} />{t("questions")}</button>
         </div>
         {/*
          * **「在资源管理器中显示」**（用户 2026-10-29 要求 ✓）：
@@ -1095,7 +1097,7 @@ export function NodeDocumentEditor(props: {
          */}
         <RevealInFileManager nodeId={props.nodeId} target={props.target} t={props.t} fetcher={props.fetcher} />
         <button type="button" className="kn-editor-close" aria-label={t("closeEditor")} onClick={() => { leaveRich("close"); }}>
-          ×
+          <UiIcon name="close" size={17} />
         </button>
       </div>
 

@@ -3,6 +3,7 @@ import type { GraphSnapshot } from "../vendor/upstream/data/types.ts";
 import type { DocumentTarget } from "./node-document-client.ts";
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
 import { makeTranslator } from "./card-model.ts";
+import { CountLabel, UiIcon } from "./PanelDetails.tsx";
 import { relationAddKeyIntent } from "./relation-add-keyboard.ts";
 import { duplicateTitles, nodeDetail, rankNodes } from "./node-search.ts";
 
@@ -167,8 +168,12 @@ export function NoteRelations(props: {
     finally { setBusy(false); }
   };
   return <div className="kn-note-relations" ref={rootRef}>
-    <button type="button" aria-expanded={mode === "pre" || mode === "add"} onClick={() => { setMode(mode === "pre" ? null : "pre"); setError(""); }}>{t("relPre", { count: pre.length })}</button>
-    <button type="button" aria-expanded={mode === "depend"} onClick={() => { setMode(mode === "depend" ? null : "depend"); setError(""); }}>{t("relDepend", { count: depend.length })}</button>
+    <button type="button" aria-expanded={mode === "pre" || mode === "add"} onClick={() => { setMode(mode === "pre" ? null : "pre"); setError(""); }}>
+      <UiIcon name="pre" size={15} /><CountLabel text={t("relPre", { count: pre.length })} count={pre.length} />
+    </button>
+    <button type="button" aria-expanded={mode === "depend"} onClick={() => { setMode(mode === "depend" ? null : "depend"); setError(""); }}>
+      <UiIcon name="depend" size={15} /><CountLabel text={t("relDepend", { count: depend.length })} count={depend.length} />
+    </button>
     {/*
      * **「＋ 添加前置」从标题栏移进「前置」弹窗** ✓（用户第十三轮要求："使用频率不高" ✓）。
      * 弹窗里在列表下方给一个入口 ✓（见下面 `mode === "pre"` 那个按钮 ✓）；
@@ -238,7 +243,8 @@ export function NoteRelations(props: {
               * 标签是**装饰性**的 ✓（`aria-hidden`）⇒ 按钮的无障碍名字仍然只有节点标题 ✓
               * （读屏听到"打开「克隆」"就够 ✓；理解状态另有编辑器头部那个真正的按钮承担 ✓）。
               */}
-            {n!.title}{duplicates.has(n.title) ? <small>{nodeDetail(n)}</small> : null}{props.understanding?.[n!.id] === true ? <span className="kn-note-relation-understood" aria-hidden="true"><span className="kn-note-relation-understood-dot" />{t("understood")}</span> : null}
+            <span className="kn-related-title">{n!.title}{duplicates.has(n.title) ? <small>{nodeDetail(n)}</small> : null}</span>
+            {props.understanding?.[n!.id] === true ? <span className="kn-note-relation-understood" aria-hidden="true"><span className="kn-note-relation-understood-dot" />{t("understood")}</span> : null}
           </button>
         )) : <div className="kn-editor-dim">{t("relEmpty")}</div>}
         {/* **「＋ 添加前置」入口** ✓：只在「前置」弹窗里出现 ✓（标题栏不再放它 ✓） */}

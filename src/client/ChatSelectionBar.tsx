@@ -195,10 +195,11 @@ function ensureStyle(): void {
     ".kn-ms-label-row .kn-pick-label { margin: 0; }",
     ".kn-ms-composer { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 7px; min-height: 90px; padding: 10px; box-sizing: border-box;",
     "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: var(--dsw-alias-bg-layer-1); }",
-    ".kn-ms-composer:focus-within { border-color: var(--dsw-alias-brand-primary); }",
+    ".kn-ms-composer:focus-within { border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }",
     ".kn-ms-chip { display: inline-flex; align-items: center; gap: 3px; box-sizing: border-box; max-width: 100%; min-height: 30px; padding: 0 5px 0 10px;",
     "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: var(--dsw-alias-bg-layer-2); color: inherit; }",
-    ".kn-ms-chip:focus-within, .kn-search-wrap:focus-within { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }",
+    ".kn-ms-chip:focus-within, .kn-search-wrap:focus-within { outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: -1px; }",
+    ".kn-search-wrap:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); }",
     ".kn-ms-chip input { min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }",
     ".kn-ms-remove { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px;",
     "  background: transparent; color: var(--dsw-alias-label-secondary); font-size: 16px; line-height: 1; cursor: pointer; }",
@@ -216,11 +217,14 @@ function ensureStyle(): void {
      * 用原生 radio：语义准确（不是"可同时勾选"的复选框）、键盘（方向键 / Space）与读屏天然可用 ✓；
      * 样式上把行做成可点区域，radio 本体保持浏览器默认外观（不自己画控件 = 不会在亮暗主题里跑偏 ✓）。
      */
-    ".kn-ms-mode { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin: 14px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }",
-    ".kn-ms-radio { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: inherit; font-size: 12px; }",
+    ".kn-ms-mode { display: flex; flex-wrap: wrap; align-items: stretch; gap: 4px; padding: 3px; border-radius: 10px; margin: 14px 0 0;",
+    "  background: var(--dsw-alias-bg-base); font-size: 12px; color: var(--dsw-alias-label-secondary); }",
+    ".kn-ms-radio { display: inline-flex; flex: 1 1 auto; justify-content: center; align-items: center; gap: 7px; padding: 7px 8px; border-radius: 7px; cursor: pointer; color: inherit; font-size: 12px; }",
+    ".kn-ms-radio:has(:checked) { color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-1); box-shadow: 0 1px 5px rgb(0 0 0 / 9%); }",
     ".kn-ms-radio input { margin: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }",
     ".kn-ms-radio:hover { color: var(--dsw-alias-label-primary); }",
-    ".kn-ms-drag { font-size: 11px; letter-spacing: 4px; line-height: 1; color: var(--dsw-alias-label-secondary); opacity: .55; }",
+    ".kn-ms-drag { height: 4px; width: 42px; margin-inline: auto; border-radius: 8px; background: var(--dsw-alias-border-l2); }",
+    ".kn-pick-head:hover .kn-ms-drag { background: var(--dsw-alias-state-idle-primary); }",
     /*
      * 「设为前置」弹窗（形态照设计稿 `knowledgenet-picker-design.html`）：
      * 头部 / 内容 / 底部三段，全出血分隔线；字段与结果行都走宿主 token，亮暗主题自动跟随 ✓。
@@ -232,11 +236,11 @@ function ensureStyle(): void {
      * 子元素不打开指针事件的话整个弹窗都点不动 ✗（旧 `.kn-sel-modal` 就带着这一条，重构时容易漏）。
      */
     "  pointer-events: auto;",
-    "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 12px;",
-    "  background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary);",
-    "  box-shadow: 0 22px 64px rgba(0, 0, 0, .35); font-size: 13px; line-height: 1.5; }",
+    "  border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px;",
+    "  background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);",
+    "  box-shadow: 0 4px 12px rgb(0 0 0 / 5%), 0 18px 56px rgb(0 0 0 / 19%); font-size: 13px; line-height: 1.5; scrollbar-width: thin; }",
     /* 头部现在只承担"拖动把手"（标题已按用户要求去掉），所以内边距改小、只留拖拽区 ✓ */
-    ".kn-pick-head { padding: 12px 22px 10px; }",
+    ".kn-pick-head { padding: 12px 22px 14px; }",
     /* 注：`.kn-pick-title` / `.kn-pick-subtitle` 已随标题删除一起移除（没有元素再用它们） */
     ".kn-pick-content { padding: 0 22px 15px; }",
     /*
@@ -244,7 +248,7 @@ function ensureStyle(): void {
      * 现在标签只有一份（`.kn-ms-chip*`），不会再出现"两个弹窗各有一套标签"的重复形态 ✓。
      */
     /* 「添加为谁的前置」：与上面的标签区隔开（展开时才有） */
-    ".kn-pick-target { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--dsw-alias-border-l2); }",
+    ".kn-pick-target { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--dsw-alias-border-l1); }",
     ".kn-pick-label { display: block; margin: 0 0 8px; font-size: 12px; font-weight: 500; }",
     ".kn-pick-group { margin: 14px 0 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); }",
     /*
@@ -266,7 +270,7 @@ function ensureStyle(): void {
     "  background: transparent; color: inherit; font: inherit; }",
     ".kn-search-input::placeholder { color: var(--dsw-alias-label-secondary); }",
     /* 结果行：整行可点，选中时描边 + ✓ */
-    ".kn-pick-results { display: flex; flex-direction: column; gap: 2px; max-height: 236px; overflow: auto; }",
+    ".kn-pick-results { display: flex; flex-direction: column; gap: 3px; max-height: min(236px, 34dvh); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }",
     ".kn-pick-row { display: flex; align-items: center; width: 100%; min-height: 34px; padding: 6px 10px;",
     "  border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }",
     ".kn-pick-row:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); }",
@@ -289,9 +293,14 @@ function ensureStyle(): void {
     ".kn-pick-btn.is-primary:hover:not(:disabled) { filter: brightness(1.06); }",
     ".kn-pick-btn.is-primary:disabled { opacity: .42; cursor: not-allowed; }",
     ".kn-pick-row-name small { margin-left: 6px; color: var(--dsw-alias-label-secondary); }",
+    "@media (prefers-reduced-motion: no-preference) {",
+    "  .kn-pick-dialog, .kn-ms-chip, .kn-pick-target { animation: kn-pick-appear 145ms ease-out; }",
+    "  .kn-pick-dialog :is(button, .kn-ms-radio, .kn-ms-drag, .kn-ms-composer, .kn-search-wrap) { transition: color 125ms ease, background-color 125ms ease, border-color 125ms ease, box-shadow 125ms ease; }",
+    "  @keyframes kn-pick-appear { from { opacity: 0; } }",
+    "}",
     ".kn-pick-dialog[aria-busy=true] { cursor: progress; }",
     ".kn-pick-error { overflow-wrap: anywhere; margin: 0 22px 14px; font-size: 12px; color: var(--dsw-alias-state-error-primary); }",
-    ".kn-pick-section { margin-top: 12px; font-size: 11px; opacity: .6; }",
+    ".kn-pick-section { margin-bottom: 8px; font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-secondary); }",
   ].join("\n");
   /*
    * 已经存在同 id 的 `<style>` 时**更新内容，不能直接 return** ✓。
@@ -1804,7 +1813,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                 * 但**拖拽把手必须留着**：弹窗压住正文时就靠拖开它继续划词 ✓ ——
                 * 所以这里保留一条极简的拖动提示条（`.kn-ms-drag`），而不是留一片空白。
                 */}
-              <div className="kn-ms-drag" aria-hidden="true">⠿ ⠿ ⠿</div>
+              <div className="kn-ms-drag" aria-hidden="true" />
             </div>
 
             <div className="kn-pick-content">
@@ -1886,7 +1895,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                     checked={asPrereq}
                     onChange={choosePrereqMode}
                   />
-                  <span>{copy.multiAsPrereq}</span>
+                  <span>{copy.addPrereq}</span>
                 </label>
               </div>
 

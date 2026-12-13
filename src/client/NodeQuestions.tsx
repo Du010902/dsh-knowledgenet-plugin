@@ -6,6 +6,7 @@ import { GRAPH_API_ROUTE } from "../shared/routes.ts";
 import { searchKey, type GraphSnapshot } from "../vendor/upstream/data/types.ts";
 import { makeTranslator } from "./card-model.ts";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
+import { UiIcon } from "./PanelDetails.tsx";
 import type { DocumentTarget, FetchLike } from "./node-document-client.ts";
 import {
   postQuestion, QUESTION_ZH, questionGroupProcessedLabel, questionGroupSourceLabel,
@@ -205,11 +206,11 @@ export function NodeQuestions(props: {
       } else props.onClose();
     }}>
     <div className="kn-questions-head">
-      <strong>{t("questions")}</strong>
+      <strong><UiIcon name="questions" />{t("questions")}</strong>
       <button type="button" ref={addButton} disabled={busy} onClick={() => {
         if (draft) input.current?.focus();
         else setDraft({ id: crypto.randomUUID(), title: "", groupTitle: props.nodeTitle });
-      }}>{t("questionNew")}</button>
+      }}><UiIcon name="plus" size={14} />{t("questionNew")}</button>
       <small>{t("questionHelp")}</small>
     </div>
     {draft ? <form className="kn-question-form" onSubmit={(event) => {
@@ -259,12 +260,17 @@ export function NodeQuestions(props: {
               <button type="button" className="kn-question-group-toggle" aria-expanded={!isCollapsed} disabled={busy}
                 aria-label={isCollapsed ? t("questionGroupExpand", { title }) : t("questionGroupCollapse", { title })}
                 onClick={() => toggleCollapsed(group.id)}>
-                <svg width="12" height="12" viewBox="0 0 16 16" aria-hidden="true"><path d={isCollapsed ? "m6 4 4 4-4 4" : "m4 6 4 4 4-4"} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
               </button>
               <button type="button" className="kn-question-group-title" title={`${t(questionGroupSourceLabel(group.source))} · ${title}`}
                 onClick={() => props.onOpenGroup(group.source)}>{title}</button>
               <small className="kn-question-group-progress"
-                aria-label={t("questionGroupProgress", { done, total: items.length })}>{done}/{items.length}</small>
+                aria-label={t("questionGroupProgress", { done, total: items.length })}>
+                {items.length > 0 ? <svg width="12" height="12" viewBox="0 0 12 12" fill="none" strokeWidth="1.7" aria-hidden="true">
+                  <circle cx="6" cy="6" r="4.6" stroke="var(--line)" />
+                  <circle cx="6" cy="6" r="4.6" transform="rotate(-90 6 6)" pathLength="1" stroke="currentColor"
+                    strokeDasharray="1" strokeDashoffset={1 - done / items.length} />
+                </svg> : null}{done}/{items.length}</small>
               <label className="kn-question-group-check" title={t(questionGroupProcessedLabel(group.source), { title })}>
                 <input type="checkbox" checked={group.processed} disabled={busy} aria-label={t(questionGroupProcessedLabel(group.source), { title })}
                   onChange={(event) => toggleGroup(group, event.target.checked)} />
@@ -274,12 +280,13 @@ export function NodeQuestions(props: {
                 onDelete={() => setPendingDelete(group)} />
             </div>
             {nudge ? <div className="kn-question-nudge" role="status">{t(questionReviewLabel(group.source))}</div> : null}
-            {isCollapsed ? null : (
+            <div className="kn-question-group-reveal" aria-hidden={isCollapsed}
+              {...(isCollapsed ? { inert: "" } : {})}>
               <div className="kn-question-group-body">
                 {items.length === 0 ? <div className="kn-question-group-empty">{t("questionGroupEmpty")}</div>
                   : <ul aria-label={title}>{items.map(questionRow)}</ul>}
               </div>
-            )}
+            </div>
           </div>;
         })}
         {ungrouped.length > 0 ? <div className="kn-question-group kn-question-group-flat">
