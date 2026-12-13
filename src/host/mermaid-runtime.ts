@@ -44,13 +44,13 @@ export interface MermaidRuntimeRegistration {
 }
 
 /** 进程内缓存的运行时字节 ✓（只读一次；读失败不缓存 ⇒ 重装/重启后可重试 ✓） */
-let runtimeBytes: Promise<Buffer> | null = null;
+let runtimeBytes: Promise<Buffer<ArrayBuffer>> | null = null;
 
 /**
  * 读运行时文件 ✓（进程内缓存 ✓）。
  * @returns 文件字节 ✓。
  */
-function readRuntime(): Promise<Buffer> {
+function readRuntime(): Promise<Buffer<ArrayBuffer>> {
   if (runtimeBytes === null) {
     const pending = readFile(join(runtimeDir, RUNTIME_FILE)).catch((error: unknown) => {
       /* 失败不要缓存 rejected promise ✗：用户重装插件后本进程还能重试 ✓ */

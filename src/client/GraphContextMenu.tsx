@@ -11,14 +11,14 @@
  * - 输入标题（加前置）；
  * - 相近节点确认（复用已有 / 仍然新建），**不擅自建重复节点**。
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { makeTranslator } from "./card-model.ts";
 
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
-import { ConfirmDialog } from "./ConfirmDialog.tsx";
+import { CandidateDialog, ConfirmDialog, type PrerequisiteCandidate } from "./ConfirmDialog.tsx";
 import { reportDiag } from "./diag.ts";
-import { rankNodes, type SearchableNode } from "./node-search.ts";
+import { duplicateTitles, nodeDetail, rankNodes, revealOption, type SearchableNode } from "./node-search.ts";
 
 /** 上游事件名（契约来自 vendor/upstream/components/nodeContextMenu.ts） */
 export const NODE_MENU_EVENT = "knowledgenet:node-context-menu";
@@ -48,6 +48,8 @@ export function requestCanvasMenu(x: number, y: number): void {
 interface MenuNode {
   id: string;
   title?: string;
+  path?: string;
+  relativePath?: string;
   /** 别名也参与候选匹配（"添加前置"输入框下面的已有节点列表用 ✓） */
   aliases?: readonly string[];
 }
@@ -77,7 +79,8 @@ export function graphMenuCss(): string {
      * 菜单必须在遮罩之上（遮罩只负责点外面关闭）。
      */
     ".kn-menu {",
-    "  position: fixed; z-index: 10002; min-width: 168px; padding: 4px;",
+    "  position: fixed; z-index: 10002; min-width: min(168px, calc(100vw - 16px)); padding: 4px;",
+    "  box-sizing: border-box; max-width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; overscroll-behavior: contain;",
     "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px;",
     "  background: var(--dsw-alias-bg-layer-1);",
     "  color: var(--dsw-alias-label-primary);",
@@ -91,7 +94,7 @@ export function graphMenuCss(): string {
     ".kn-menu-item {",
     "  display: block; width: 100%; text-align: left; padding: 6px 10px;",
     "  border: 0; border-radius: 6px; background: transparent; color: inherit;",
-    "  font: inherit; cursor: pointer; }",
+    "  font: inherit; cursor: pointer; overflow-wrap: anywhere; min-height: 32px; }",
     ".kn-menu-item:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); }",
     ".kn-menu-item:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; background: var(--kn-hover); }",
     ".kn-menu-item.is-danger { color: var(--dsw-alias-state-error-primary); }",
@@ -112,12 +115,13 @@ export function graphMenuCss(): string {
     "  align-items: center; justify-content: center; padding: 16px;",
     "  background: rgba(0, 0, 0, 0.28); }",
     ".kn-modal { box-sizing: border-box; width: min(420px, 100%); padding: 16px;",
+    "  max-height: calc(100vh - 32px); overflow: auto; overscroll-behavior: contain;",
     "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px;",
     "  background: var(--dsw-alias-bg-layer-1);",
     "  color: var(--dsw-alias-label-primary);",
     "  box-shadow: 0 4px 8px rgb(0 0 0 / 4%), 0 16px 40px rgb(0 0 0 / 12%); font-size: 13px; }",
     ".kn-modal-title { font-size: 15px; line-height: 1.5; font-weight: 600; }",
-    ".kn-modal-body { margin-top: 8px; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }",
+    ".kn-modal-body { margin-top: 8px; font-size: 12px; line-height: 1.65; white-space: pre-line; overflow-wrap: anywhere; color: var(--dsw-alias-label-secondary); }",
     ".kn-modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }",
     ".kn-modal-btn { min-height: 32px; padding: 6px 14px; border-radius: 8px; cursor: pointer;",
     "  border: 1px solid var(--dsw-alias-border-l2); background: transparent;",
@@ -125,19 +129,35 @@ export function graphMenuCss(): string {
     ".kn-modal-btn:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); }",
     ".kn-modal-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }",
     ".kn-modal-btn:disabled { opacity: .5; cursor: default; }",
+    ".kn-modal-btn.is-danger { color: var(--dsw-alias-state-error-primary); border-color: currentColor; }",
+    ".kn-modal-btn.is-danger:hover { background: color-mix(in srgb, currentColor 10%, transparent); }",
+    ".kn-modal-backdrop:has(.kn-candidates) { z-index: 10004; }",
+    ".kn-candidates { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-top: 12px; max-height: 42vh; overflow-y: auto; }",
+    ".kn-candidate:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }",
+    ".kn-candidate { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; overflow-wrap: anywhere; text-align: start; }",
+    ".kn-candidate:hover { background: var(--dsw-alias-bg-layer-2); }",
+    ".kn-candidate small { color: var(--dsw-alias-label-secondary); }",
+    ".kn-candidate span:last-child { margin-left: auto; color: var(--dsw-alias-brand-primary); }",
+    ".kn-candidate[aria-pressed=true] { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent); }",
     ".kn-modal-primary { font-weight: 600;",
-    "  border-color: transparent; color: #ffffff;",
+    "  border-color: transparent; color: var(--dsw-alias-bg-layer-1);",
     "  background: var(--dsw-alias-brand-primary); }",
+    ".kn-modal-primary:hover { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 88%, var(--dsw-alias-label-primary)); }",
   ].join("\n");
 }
 
 const STYLE_ID = "knowledgenet-menu-style";
 
-function ensureStyle(doc: Document): void {
-  if (doc.getElementById(STYLE_ID) !== null) return;
+export function ensureGraphMenuStyle(doc: Document): void {
+  const existing = doc.getElementById(STYLE_ID);
+  const rules = graphMenuCss();
+  if (existing) {
+    if (existing.textContent !== rules) existing.textContent = rules;
+    return;
+  }
   const style = doc.createElement("style");
   style.id = STYLE_ID;
-  style.textContent = graphMenuCss();
+  style.textContent = rules;
   doc.head.append(style);
 }
 
@@ -157,88 +177,107 @@ function PromptDialog(props: {
   cancelLabel: string;
   initial: string;
   busy?: boolean;
+  error?: string | null;
   /** 已有节点候选（只有"添加前置"传：输入时按匹配度列出来 ✓） */
   suggestions?: readonly MenuNode[];
   /** 候选列表的读屏名字 */
   suggestionLabel?: string;
-  onConfirm: (value: string) => void;
+  onConfirm: (value: string, toId?: string) => void;
   onCancel: () => void;
 }): ReactNode {
   const [value, setValue] = useState(props.initial);
-  const [error, setError] = useState<string | null>(null);
-  /**
-   * 输入框下方的已有节点候选：**复用面板搜索的打分**（标题 / 别名都算命中）✓，
-   * 同一标题只列一次，最多 6 条（再多就成翻列表了 ✗）。
-   */
+  const [selectedId, setSelectedId] = useState<string>();
+  const [active, setActive] = useState(-1);
+  const listId = useId();
+  const list = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!props.busy) input.current?.focus({ preventScroll: true });
+  }, [props.busy]);
+  const duplicates = useMemo(() => duplicateTitles(props.suggestions ?? []), [props.suggestions]);
   const matches = useMemo(() => {
-    if (props.suggestions === undefined) return [];
-    const query = value.trim();
-    if (query === "") return [];
-    const pool: SearchableNode[] = [];
-    for (const node of props.suggestions) {
-      if (typeof node.title !== "string" || node.title.trim() === "") continue;
-      pool.push({ id: node.id, title: node.title, aliases: node.aliases });
-    }
-    const titles: string[] = [];
-    const seen = new Set<string>();
-    for (const hit of rankNodes(pool, query, 8)) {
-      const title = hit.node.title;
-      if (seen.has(title)) continue;
-      seen.add(title);
-      titles.push(title);
-      if (titles.length >= 6) break;
-    }
-    return titles;
+    if (!props.suggestions || !value.trim()) return [];
+    const pool = props.suggestions.filter((node): node is SearchableNode => !!node.title?.trim());
+    return rankNodes(pool, value, 6);
   }, [props.suggestions, value]);
-  if (typeof document === "undefined") return null;
+  useEffect(() => { revealOption(list.current, active); }, [active, matches]);
+  const choose = ({ title, id }: SearchableNode): void => {
+    setSelectedId(id);
+    setValue(title);
+    setActive(-1);
+    input.current?.focus();
+  };
   const submit = (): void => {
-    if (value.trim() === "") { setError(props.hint); return; }
-    props.onConfirm(value.trim());
+    if (value.trim() && !props.busy) props.onConfirm(value.trim(), selectedId);
   };
   return (
-    <div className="kn-prompt-backdrop" role="presentation" onClick={props.onCancel}>
-      <div className="kn-prompt" role="dialog" aria-label={props.title} onClick={(event) => { event.stopPropagation(); }}>
+    <div className="kn-prompt-backdrop" role="presentation" onClick={props.busy ? undefined : props.onCancel}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!props.busy) props.onCancel();
+        }
+      }}>
+      <div className="kn-prompt" role="dialog" aria-busy={props.busy} aria-label={props.title} onClick={(event) => { event.stopPropagation(); }}>
         <div className="kn-prompt-title">{props.title}</div>
         <div className="kn-prompt-body">{props.hint}</div>
         <input
           className="kn-prompt-input"
           autoFocus
+          ref={input}
           value={value}
+          disabled={props.busy}
+          aria-label={props.title}
+          autoComplete="off"
+          role={props.suggestions ? "combobox" : undefined}
+          aria-expanded={props.suggestions ? matches.length > 0 : undefined}
+          aria-controls={matches.length ? listId : undefined}
+          aria-activedescendant={matches[active] ? `${listId}-${active}` : undefined}
           placeholder={props.hint}
-          onChange={(event) => { setValue(event.currentTarget.value); setError(null); }}
+          onChange={(event) => { setValue(event.currentTarget.value); setSelectedId(undefined); setActive(-1); }}
           onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.key === "Enter") {
-              submit();
-            } else if (event.key === "Escape") {
-              props.onCancel();
+              event.preventDefault();
+              if (matches[active]) choose(matches[active].node);
+              else submit();
+            } else if (matches.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+              event.preventDefault();
+              setActive(index => event.key === "ArrowDown" ? Math.min(index + 1, matches.length - 1) : Math.max(-1, index - 1));
             }
           }}
         />
         {matches.length === 0 ? null : (
-          <div className="kn-prompt-suggest" role="listbox" aria-label={props.suggestionLabel ?? props.title}>
-            {matches.map((title) => (
+          <div className="kn-prompt-suggest" ref={list} id={listId} role="listbox" aria-label={props.suggestionLabel ?? props.title}>
+            {matches.map(({ node, via, matched }, index) => (
               <button
-                key={title}
+                key={node.id}
                 type="button"
                 role="option"
-                aria-selected={false}
+                disabled={props.busy}
+                id={`${listId}-${index}`}
+                aria-selected={node.id === selectedId}
+                data-active={index === active}
                 className="kn-prompt-suggest-item"
-                /* 按下时别抢走输入框焦点（否则连续点选会乱）✓ */
                 onMouseDown={(event) => { event.preventDefault(); }}
-                onClick={() => { setValue(title); setError(null); }}
+                onClick={() => choose(node)}
               >
-                {title}
+                <span>{node.title}</span>
+                {duplicates.has(node.title) ? <small>{nodeDetail(node)}</small> : via === "alias" ? <small>{matched}</small> : null}
+                {selectedId === node.id ? <span aria-hidden="true">✓</span> : null}
               </button>
             ))}
           </div>
         )}
         <div className="kn-prompt-actions">
-          <button type="button" className="kn-prompt-btn" onClick={props.onCancel}>{props.cancelLabel}</button>
-          <button type="button" className="kn-prompt-btn kn-prompt-primary" onClick={submit}>
+          <button type="button" className="kn-prompt-btn" disabled={props.busy} onClick={props.onCancel}>{props.cancelLabel}</button>
+          <button type="button" className="kn-prompt-btn kn-prompt-primary" disabled={props.busy || !value.trim()} onClick={submit}>
             {props.confirmLabel}
           </button>
         </div>
-        {error === null ? null : <div className="kn-prompt-error">{error}</div>}
+        {props.error ? <div role="alert" className="kn-prompt-error">{props.error}</div> : null}
       </div>
     </div>
   );
@@ -330,8 +369,33 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
   /* 缺 `copy` 的字段时用它补 ✓（英文界面下不许漏出中文 ✗） */
   const tr = useMemo(() => makeTranslator(props.t, MENU_LITERAL), [props.t]);
   const [menu, setMenu] = useState<MenuState | null>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const writing = useRef(false);
+  const [busy, setBusy] = useState(false);
+  // 先按实际尺寸测量。长标题、翻译和视口缩放均会改变菜单大小。
+  useLayoutEffect(() => {
+    const element = menuRef.current;
+    if (!element || !menu) return;
+    const place = () => {
+      const x = menu.x + element.offsetWidth + 8 > window.innerWidth ? menu.x - element.offsetWidth : menu.x;
+      const y = Math.min(menu.y, window.innerHeight - element.offsetHeight - 8);
+      element.style.left = Math.max(8, Math.min(x, window.innerWidth - element.offsetWidth - 8)) + "px";
+      element.style.top = Math.max(8, y) + "px";
+    };
+    place();
+    element.querySelector("button")?.focus({ preventScroll: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(place) : null;
+    observer?.observe(element);
+    window.addEventListener("resize", place);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [menu]);
   const [prompt, setPrompt] = useState<{ fromId: string; x: number; y: number } | null>(null);
-  const [pendingNew, setPendingNew] = useState<{ fromId: string; typed: string; candidates: string[] } | null>(null);
+  const [pendingNew, setPendingNew] = useState<{
+    fromId: string; typed: string; candidates: PrerequisiteCandidate[]; ambiguous: boolean;
+  } | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{ fromId: string; edgeId: string; label: string } | null>(null);
   const [confirmRemoveNode, setConfirmRemoveNode] = useState<{ nodeId: string; label: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -340,14 +404,16 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
 
   useEffect(() => {
     if (typeof document === "undefined") return;
-    ensureStyle(document);
+    ensureGraphMenuStyle(document);
     const onNode = (event: Event): void => {
+      if (writing.current) return;
       const detail = (event as CustomEvent<{ nodeId?: unknown; x?: unknown; y?: unknown }>).detail;
       if (detail === null || typeof detail !== "object" || typeof detail.nodeId !== "string") return;
       setError(null);
       setMenu({ kind: "node", id: detail.nodeId, x: Number(detail.x) || 0, y: Number(detail.y) || 0 });
     };
     const onEdge = (event: Event): void => {
+      if (writing.current) return;
       const detail = (event as CustomEvent<{ edgeId?: unknown; x?: unknown; y?: unknown }>).detail;
       if (detail === null || typeof detail !== "object" || typeof detail.edgeId !== "string") return;
       setError(null);
@@ -358,6 +424,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
      * 这里只需要接住它 → 给「创建节点」的入口。空库里的第一颗节点就是靠这条路建出来的。
      */
     const onCanvas = (event: Event): void => {
+      if (writing.current) return;
       const detail = (event as CustomEvent<{ x?: unknown; y?: unknown }>).detail;
       const x = detail !== null && typeof detail === "object" ? Number(detail.x) || 0 : 0;
       const y = detail !== null && typeof detail === "object" ? Number(detail.y) || 0 : 0;
@@ -389,39 +456,52 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
   };
 
   /** 调宿主写入口；返回 { ok, added?, error? } */
-  const post = async (body: Record<string, unknown>): Promise<{ ok: boolean; added?: { created?: boolean; candidates?: { title?: string }[] }; error?: { message?: string } }> => {
-    const target: Record<string, unknown> = {};
-    if (props.root !== undefined && props.root !== "") target.root = props.root;
-    else if (props.sessionId !== undefined && props.sessionId !== "") target.sessionId = props.sessionId;
-    const response = await fetch(GRAPH_API_ROUTE, {
-      method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
-      credentials: "same-origin",
-      body: JSON.stringify({ ...target, ...body }),
-    });
-    const text = await response.text();
+  const post = async (body: Record<string, unknown>): Promise<{
+    ok: boolean;
+    added?: { created?: boolean; candidates?: PrerequisiteCandidate[]; error?: { code?: string } };
+    error?: { message?: string };
+  }> => {
+    const target = props.root ? { root: props.root } : { sessionId: props.sessionId };
+    writing.current = true;
+    setBusy(true);
+    setError(null);
     try {
-      return JSON.parse(text) as { ok: boolean; added?: { created?: boolean; candidates?: { title?: string }[] }; error?: { message?: string } };
-    } catch {
-      return { ok: false, error: { message: `HTTP ${response.status}：${text.slice(0, 100)}` } };
+      const response = await fetch(GRAPH_API_ROUTE, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ ...target, ...body }),
+      });
+      const result = await response.json().catch(() => null);
+      if (typeof result?.ok !== "boolean" || response.ok === false) {
+        return { ok: false, error: { message: result?.error?.message ?? `HTTP ${response.status}` } };
+      }
+      return result;
+    } catch (failure) {
+      return { ok: false, error: { message: failure instanceof Error ? failure.message : String(failure) } };
+    } finally {
+      writing.current = false;
+      setBusy(false);
     }
   };
 
-  const addPrerequisite = async (fromId: string, title: string, create: boolean): Promise<void> => {
-    report("add-prerequisite", { create, title });
-    const body = await post({ kind: "add-prerequisite", fromId, title, create });
+  const addPrerequisite = async (fromId: string, title: string, create: boolean, toId?: string): Promise<void> => {
+    if (writing.current) return;
+    report("add-prerequisite", { create });
+    const body = await post({ kind: "add-prerequisite", fromId, title, create, toId });
     if (body.ok !== true) {
       setError(body.error?.message ?? props.copy.failed);
       report("add-prerequisite-failed", { message: body.error?.message ?? "" });
       return;
     }
-    const candidates = (body.added?.candidates ?? []).map((item) => item.title ?? "").filter((item) => item !== "");
-    if (create !== true && candidates.length > 0) {
+    const candidates = (body.added?.candidates ?? []).filter(item => item.title);
+    if (!create && candidates.length > 0) {
       // 有相近节点：先问用户，不擅自建重复节点
-      setPendingNew({ fromId, typed: title, candidates });
+      setPendingNew({ fromId, typed: title, candidates, ambiguous: body.added?.error?.code === "ambiguous_target" });
       report("add-prerequisite-candidates", { count: candidates.length });
       return;
     }
+    setPrompt(null);
     report("add-prerequisite-done", { created: body.added?.created === true });
     props.onChanged();
   };
@@ -472,7 +552,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
    */
   const createNode = async (title: string): Promise<void> => {
     const name = title.trim();
-    if (name === "") return;
+    if (writing.current || name === "") return;
     report("create-node", {});
     const body = await post({ kind: "create-node", title: name });
     if (body.ok !== true) {
@@ -480,6 +560,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
       report("create-node-failed", { message: body.error?.message ?? "" });
       return;
     }
+    setCreateNodeAt(null);
     report("create-node-done", {});
     props.onChanged();
   };
@@ -503,7 +584,11 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
       setMenu(null);
     };
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setMenu(null);
+      if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setMenu(null);
+      }
     };
     window.addEventListener("mousedown", onDown, true);
     window.addEventListener("keydown", onKey, true);
@@ -530,7 +615,17 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
            * 现在关闭逻辑改由全局 `mousedown`（见 useMenuDismiss）负责，点外面照样关，
            * 但**没有任何元素压在菜单之上** ✓。
            */}
-          <div className="kn-menu" style={{ left: menu.x, top: menu.y }} role="menu">
+          <div className="kn-menu" ref={menuRef} role="menu" onKeyDown={(event) => {
+            if (event.key === "Tab") { setMenu(null); return; }
+            const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+            const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+            const index = event.key === "ArrowDown" ? (current + 1) % buttons.length
+              : event.key === "ArrowUp" ? (current + buttons.length - 1) % buttons.length
+              : event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : -1;
+            if (index < 0) return;
+            event.preventDefault();
+            buttons[index]?.focus();
+          }}>
             {/*
              * 空白处菜单**不显示标题**（用户 2026-10-29："只需要有创建独立节点即可"）：
              * 那种场景只有一条动作，标题只会多占一行、还容易让人以为"这张图"是个可点的东西 ✗。
@@ -543,7 +638,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
             {menu.kind === "canvas" ? (
               <button
                 type="button"
-                className="kn-menu-item"
+                role="menuitem" className="kn-menu-item"
                 onClick={() => {
                   setMenu(null);
                   setCreateNodeAt({ x: menu.x, y: menu.y });
@@ -563,7 +658,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
                  */}
                 <button
                   type="button"
-                  className="kn-menu-item"
+                  role="menuitem" className="kn-menu-item"
                   onClick={() => {
                     const nodeId = menu.id;
                     setMenu(null);
@@ -579,7 +674,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
                 {props.onViewGroups === undefined ? null : (
                   <button
                     type="button"
-                    className="kn-menu-item"
+                    role="menuitem" className="kn-menu-item"
                     onClick={() => {
                       const nodeId = menu.id;
                       setMenu(null);
@@ -591,7 +686,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
                 )}
                 <button
                   type="button"
-                  className="kn-menu-item"
+                  role="menuitem" className="kn-menu-item"
                   onClick={() => {
                     const fromId = menu.id;
                     setMenu(null);
@@ -611,7 +706,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
                  */}
                 <button
                   type="button"
-                  className="kn-menu-item is-danger"
+                  role="menuitem" className="kn-menu-item is-danger"
                   onClick={() => {
                     const nodeId = menu.id;
                     setMenu(null);
@@ -624,7 +719,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
             ) : (
               <button
                 type="button"
-                className="kn-menu-item is-danger"
+                role="menuitem" className="kn-menu-item is-danger"
                 onClick={() => {
                   const edgeId = menu.id;
                   const edge = props.edges.find((item) => item.id === edgeId);
@@ -650,12 +745,9 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
           /* 输入时在下面列出**知识库里已有**的节点（排除当前这个节点自己 ✓） */
           suggestions={props.nodes.filter((node) => node.id !== prompt.fromId)}
           suggestionLabel={props.copy.suggestLabel ?? tr("suggestLabel")}
-          onCancel={() => { setPrompt(null); }}
-          onConfirm={(value) => {
-            const fromId = prompt.fromId;
-            setPrompt(null);
-            void addPrerequisite(fromId, value, false);
-          }}
+          error={error} busy={busy || pendingNew !== null}
+          onCancel={() => { setError(null); setPrompt(null); }}
+          onConfirm={(value, toId) => { void addPrerequisite(prompt.fromId, value, false, toId); }}
         />
       )}
 
@@ -670,36 +762,29 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
           confirmLabel={props.copy.createNodeConfirm ?? tr("createNodeConfirm")}
           cancelLabel={props.copy.cancel}
           initial=""
-          onCancel={() => { setCreateNodeAt(null); }}
-          onConfirm={(value) => {
-            setCreateNodeAt(null);
-            void createNode(value);
-          }}
+          error={error} busy={busy}
+          onCancel={() => { setError(null); setCreateNodeAt(null); }}
+          onConfirm={(value) => { void createNode(value); }}
         />
       )}
 
       {pendingNew === null ? null : (
-        <ConfirmDialog
-          title={props.copy.candidatesTitle}
-          message={`${props.copy.candidatesMessage}：${pendingNew.candidates.join("、")}`}
-          confirmLabel={`${props.copy.reuse}「${pendingNew.candidates[0]}」`}
-          cancelLabel={props.copy.createAnyway}
-          onConfirm={() => {
-            const { fromId, candidates } = pendingNew;
+        <CandidateDialog copy={props.copy} candidates={pendingNew.candidates}
+          onCancel={() => { setPendingNew(null); }}
+          onReuse={candidate => {
             setPendingNew(null);
-            void addPrerequisite(fromId, candidates[0] ?? "", false);
+            void addPrerequisite(pendingNew.fromId, candidate.title, false, candidate.id);
           }}
-          onCancel={() => {
-            const { fromId, typed } = pendingNew;
+          onCreate={pendingNew.ambiguous ? undefined : () => {
             setPendingNew(null);
-            void addPrerequisite(fromId, typed, true);
+            void addPrerequisite(pendingNew.fromId, pendingNew.typed, true);
           }}
         />
       )}
 
       {confirmRemove === null ? null : (
         <ConfirmDialog
-          title={props.copy.removeConfirmTitle}
+          destructive title={props.copy.removeConfirmTitle}
           message={`${props.copy.removeConfirmMessage}：${confirmRemove.label}`}
           confirmLabel={props.copy.removeRelation}
           cancelLabel={props.copy.cancel}
@@ -712,55 +797,23 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
         />
       )}
 
-      {error === null ? null : createPortal(
-        <div className="kn-modal-backdrop" role="presentation" onClick={() => { setError(null); }}>
-          <div className="kn-modal" role="dialog" aria-modal="true" onClick={(event) => { event.stopPropagation(); }}>
-            <div className="kn-modal-title">{props.copy.failed}</div>
-            <div className="kn-modal-body">{error}</div>
-            <div className="kn-modal-actions">
-              <button type="button" className="kn-modal-btn kn-modal-primary" onClick={() => { setError(null); }}>
-                {props.copy.cancel}
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body,
-      )}
-
-      {/*
-        * 删除节点：**只有一种**——直接删掉那个 `.md`（不可恢复）；
-        * 「彻底删除」连同文件夹一起删掉（不可恢复）。用三按钮弹窗，别让用户猜默认行为。
-        */}
-      {confirmRemoveNode === null ? null : createPortal(
-        <div className="kn-modal-backdrop" role="presentation" onClick={() => { setConfirmRemoveNode(null); }}>
-          <div className="kn-modal" role="dialog" aria-modal="true" onClick={(event) => { event.stopPropagation(); }}>
-            <div className="kn-modal-title">{props.copy.removeNodeConfirmTitle}</div>
-            <div className="kn-modal-body">
-              {`${props.copy.removeNodeConfirmMessage}：${confirmRemoveNode.label}`}
-            </div>
-            <div className="kn-modal-hint">
-              {props.copy.removeNodeHint ?? tr("removeNodeHint")}
-            </div>
-            <div className="kn-modal-actions">
-              <button type="button" className="kn-modal-btn" onClick={() => { setConfirmRemoveNode(null); }}>
-                {props.copy.cancel}
-              </button>
-              <button
-                type="button"
-                className="kn-modal-btn is-danger"
-                onClick={() => {
-                  const { nodeId } = confirmRemoveNode;
-                  setConfirmRemoveNode(null);
-                  void removeNode(nodeId);
-                }}
-              >
-                {props.copy.removeNodePurge ?? tr("removeNodePurge")}
-              </button>
-            </div>
-          </div>
-        </div>,
-        document.body,
-      )}
+      {error && !prompt && !createNodeAt ? (
+        <ConfirmDialog title={props.copy.failed} message={error}
+          confirmLabel={props.copy.cancel} cancelLabel={props.copy.cancel} singleAction
+          onConfirm={() => setError(null)} onCancel={() => setError(null)} />
+      ) : null}
+      {confirmRemoveNode ? (
+        <ConfirmDialog destructive title={props.copy.removeNodeConfirmTitle}
+          message={`${props.copy.removeNodeConfirmMessage} · ${confirmRemoveNode.label}\n${props.copy.removeNodeHint ?? tr("removeNodeHint")}`}
+          cancelLabel={props.copy.cancel}
+          confirmLabel={props.copy.removeNodePurge ?? tr("removeNodePurge")}
+          onCancel={() => setConfirmRemoveNode(null)}
+          onConfirm={() => {
+            setConfirmRemoveNode(null);
+            void removeNode(confirmRemoveNode.nodeId);
+          }}
+        />
+      ) : null}
     </>
   );
 

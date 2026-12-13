@@ -152,12 +152,7 @@ export async function probeFolderState(
       credentials: "same-origin",
     });
     const text = await response.text();
-    let body: { ok?: boolean; folder?: { state?: unknown; entries?: unknown } } | null = null;
-    try {
-      body = JSON.parse(text) as typeof body;
-    } catch {
-      body = null;
-    }
+    const body = JSON.parse(text) as { ok?: boolean; folder?: { state?: unknown; entries?: unknown } } | null;
     const state = body?.folder?.state;
     if (body?.ok !== true || typeof state !== "string") return { state: "unknown", entries: 0 };
     if (state !== "library" && state !== "empty" && state !== "non-empty" && state !== "missing") {

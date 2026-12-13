@@ -1,5 +1,6 @@
 /** Exercise the real focus hook in Chromium, including editor priority and teardown. */
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -9,9 +10,16 @@ if (!process.env.KN_PROJECT) throw Error("Set KN_PROJECT to the DSH dependency c
 const project = resolve(process.env.KN_PROJECT).replace(/\\/g, "/");
 const plugin = fileURLToPath(new URL("../", import.meta.url)).replace(/\\/g, "/");
 const require = createRequire(project + "/package.json");
-const { rolldown } = await import(pathToFileURL(project + "/node_modules/.pnpm/rolldown@1.0.3/node_modules/rolldown/dist/index.mjs").href);
-const { chromium } = await import(pathToFileURL(project + "/node_modules/.pnpm/playwright@1.61.1/node_modules/playwright/index.mjs").href);
-const reactRequire = createRequire(project + "/node_modules/.pnpm/react-dom@18.3.1_react@18.3.1/node_modules/react-dom/package.json");
+const pnpm = project + "/node_modules/.pnpm";
+const entries = readdirSync(pnpm);
+const dependency = (name, entry) => {
+  const match = entries.find(item => item.startsWith(name + "@"));
+  if (!match) throw Error(`Missing ${name} in KN_PROJECT`);
+  return pathToFileURL(resolve(pnpm, match, "node_modules", name, entry));
+};
+const { rolldown } = await import(dependency("rolldown", "dist/index.mjs"));
+const { chromium } = await import(dependency("playwright", "index.mjs"));
+const reactRequire = createRequire(dependency("react-dom", "package.json"));
 const entry = `import React from 'react'; import {createRoot} from 'react-dom/client';
 import {useViewFocus} from '${plugin}src/client/view-focus.ts';
 window.packets=[]; window.fetch=async(url,opts)=>{window.packets.push(JSON.parse(opts.body));return {json:async()=>({ok:true,leaseMs:3000})};};

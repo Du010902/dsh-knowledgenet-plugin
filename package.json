@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "把本地 KnowledgeNet 知识库（v2 开放文件格式）接进 DSH：知识点与前置依赖工具，加上会话内的图谱卡片",
+  "description": "在 DSH 中浏览本地 KnowledgeNet v3 图谱、编辑 Markdown 笔记、管理前置依赖和学习疑问",
   "license": "MIT",
   "meta": {
     "title": "KnowledgeNet",

@@ -2,7 +2,7 @@
  * 写操作（P1）：建前置知识、写笔记。
  *
  * 三条纪律，全部照抄上游已有的判断，不另起一套：
- * 1. **查重优先**：先 `findExactMatch`，再 `findSimilar`；没有明确要求新建时**不擅自建点**，
+ * 1. **查重优先**：先 `exactTargets`，再 `findSimilar`；没有明确要求新建时**不擅自建点**，
  *    把候选交回给模型/用户决定——知识库里最贵的不是存储，而是同义节点。
  * 2. **成环一律拒绝**：写之前用 `findCycleIfLinked` 算一遍，写之后上游 `addEdge` 还会再挡一次。
  * 3. **绝不静默覆盖**：节点元数据与笔记都走修订号/哈希守卫；冲突时返回可读原因和磁盘上的最新修订号，
@@ -11,7 +11,7 @@
 import { RepositoryError } from "../vendor/upstream/data/errors.ts";
 import { newUuid } from "../vendor/upstream/data/uuid.ts";
 import type { KnowledgeNode } from "../vendor/upstream/data/types.ts";
-import { findCycleIfLinked, findExactMatch, findSimilar } from "../vendor/upstream/data/engine.ts";
+import { findCycleIfLinked, findSimilar } from "../vendor/upstream/data/engine.ts";
 import { joinRel } from "../vendor/upstream/data/v2/paths.ts";
 import {
   isoFromMs,
@@ -28,10 +28,10 @@ import {
   writeDocument,
 } from "../vendor/upstream/data/v2/notes.ts";
 import { addEdge, addEvidence } from "../vendor/upstream/data/v2/relations.ts";
-import { normalizeTitle } from "../vendor/upstream/data/types.ts";
+import { normalizeTitle, searchKey } from "../vendor/upstream/data/types.ts";
 import { resolveNodeArg, summarizeNode, type NodeSummary } from "./graph.ts";
 import { invalidateLibrary, type LibraryContext } from "./library.ts";
-import { readNode as readV3Node, removeEdge as removeV3Edge } from "./v3/store.ts";
+import { readNode as readV3Node } from "./v3/store.ts";
 import {
   addEdge as addV3Edge,
   createNode as createV3Node,
@@ -42,6 +42,8 @@ export interface AddPrerequisiteInput {
   /** 归属节点：A → B 里的 A。缺省用会话当前的学习节点 */
   fromId?: string;
   fromPath?: string;
+  /** 选择已有节点时以 ID 为准，标题可能重复或已经被修改。 */
+  toId?: string;
   /** 选中文字归一化后的标题 */
   title: string;
   /** 明确要求新建时才建点；否则命中相似候选就把决定交回给调用方 */
@@ -65,6 +67,7 @@ export interface AddPrerequisiteResult {
   created?: boolean;
   edge?: { id: string; type: string; description: string };
   evidenceRecorded?: boolean;
+  createdHash?: string;
   /** 命中相似但未确认时给出，供模型复用或要求新建 */
   candidates?: NodeSummary[];
   cycle?: string[];
@@ -132,7 +135,7 @@ async function createNode(
  * @returns 新节点的精简信息；标题非法时给出可读错误。
  */
 export async function createNodeFromUi(
-  context: LibraryContext,
+  context: LibraryContext | string,
   input: { title: string },
 ): Promise<{
   ok: boolean;
@@ -149,10 +152,11 @@ export async function createNodeFromUi(
    * v3 库（一节点 = 一个 markdown）：走新存储 ⇒ 建出来的是 `Nodes/<标题>.md` ✓，
    * 身份是 front-matter 里的 ULID ✓（与标题/文件名无关）。
    */
-  if (context.library.storage === "v3") {
-    const made = await createV3Node(context.library.root, { title });
+  if (typeof context === "string" || context.library.storage === "v3") {
+    const root = typeof context === "string" ? context : context.library.root;
+    const made = await createV3Node(root, { title });
     if (!made.ok) return { ok: false, error: { code: made.code, message: made.message } };
-    invalidateLibrary(context.library.root);
+    invalidateLibrary(root);
     return { ok: true, node: { id: made.node.id, title: made.node.title, relativePath: made.node.relativePath } };
   }
 
@@ -167,10 +171,17 @@ export async function createNodeFromUi(
   }
 }
 
+/** 标题和别名沿用上游精确匹配规则，多个结果必须由调用方明确选择。 */
+export function exactTargets(context: LibraryContext, title: string): KnowledgeNode[] {
+  const key = searchKey(title);
+  return key ? context.snapshot.nodes.filter(node =>
+    searchKey(node.title) === key || node.aliases.some(alias => searchKey(alias) === key)) : [];
+}
+
 export async function addPrerequisite(
   context: LibraryContext,
   input: AddPrerequisiteInput,
-  options: { currentId?: string | null } = {},
+  options: { currentId?: string | null; captureHash?: boolean } = {},
 ): Promise<AddPrerequisiteResult> {
   const title = normalizeTitle(input.title ?? "");
   if (title === "") {
@@ -194,7 +205,19 @@ export async function addPrerequisite(
     };
   }
 
-  const exact = findExactMatch(context.snapshot, title);
+  const matches = input.toId === undefined ? exactTargets(context, title) : [];
+  if (matches.length > 1) {
+    const candidates = matches.filter(node => node.id !== from.id).map(summarizeNode);
+    return {
+      ok: !input.create, created: false, from: summarizeNode(from), candidates,
+      error: { code: "ambiguous_target", message: `多个知识点匹配「${title}」，请从候选列表中选择具体节点。` },
+    };
+  }
+  const exact = input.toId === undefined ? matches[0]
+    : context.snapshot.nodes.find(node => node.id === input.toId);
+  if (input.toId !== undefined && !exact) {
+    return { ok: false, error: { code: "target_missing", message: "选中的前置节点已不存在，请刷新后重新选择。" } };
+  }
   if (exact !== undefined && exact.id === from.id) {
     return {
       ok: false,
@@ -205,9 +228,10 @@ export async function addPrerequisite(
   let target: { id: string; title: string; relativePath: string } | undefined =
     exact === undefined ? undefined : { id: exact.id, title: exact.title, relativePath: exact.relativePath };
   let created = false;
+  let createdHash: string | undefined;
 
   if (target === undefined) {
-    const similar = findSimilar(context.snapshot, title, 5);
+    const similar = findSimilar(context.snapshot, title, 6).filter(node => node.id !== from.id).slice(0, 5);
     if (input.create !== true && similar.length > 0) {
       return {
         ok: true,
@@ -227,6 +251,7 @@ export async function addPrerequisite(
       ? await (async () => {
         const created = await createV3Node(context.library.root, { title });
         if (!created.ok) throw new Error(`v3 建点失败：${created.code} ${created.message}`);
+        createdHash = created.node.hash;
         return { nodeId: created.node.id, title: created.node.title, nodeRel: created.node.relativePath };
       })()
       : await createNode(context, title);
@@ -262,7 +287,7 @@ export async function addPrerequisite(
           source: {
             snippet: input.evidence.snippet.slice(0, 2000),
             question: input.evidence?.question ?? "",
-            ...(input.evidence?.messageId === undefined ? {} : { messageId: input.evidence.messageId }),
+            ...(input.evidence?.messageId == null ? {} : { messageId: input.evidence.messageId }),
             at: Date.now(),
           },
         }
@@ -285,7 +310,8 @@ export async function addPrerequisite(
       ok: true,
       from: summarizeNode(from),
       created,
-      node: {
+      ...(options.captureHash && createdHash ? { createdHash } : {}),
+      node: exact ? summarizeNode(exact) : {
         id: target.id,
         title: target.title,
         path: target.relativePath,

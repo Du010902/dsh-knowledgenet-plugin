@@ -45,7 +45,7 @@ export interface GraphPayload {
   nodes: NodeSummary[];
   edges: EdgeSummary[];
   counts: { nodes: number; edges: number; issues: number };
-  issues: Array<{ code: string; relativePath: string; detail: string }>;
+  issues: Array<{ code: string; relativePath: string | null; detail: string }>;
   truncated: boolean;
   revision: number;
 }

@@ -295,6 +295,12 @@ test("question panel, source navigation, and prerequisite promotion in the built
     const chatOwner = chatCapture.getByRole("combobox", { name: "归属节点" });
     await chatOwner.waitFor();
     assert.equal(await chatOwner.inputValue(), "node-a", "划词加疑问的默认归属节点必须是**当前打开的节点**（不是对话所属节点 ✗）");
+    const ownerFilter = chatCapture.locator("input[placeholder]").last();
+    await ownerFilter.fill("no node matches this");
+    assert.equal(await chatOwner.inputValue(), "");
+    assert.equal(await chatCapture.getByRole("button", { name: "添加", exact: true }).isEnabled(), false);
+    await ownerFilter.fill("");
+    assert.equal(await chatOwner.inputValue(), "node-a");
     /* 从对话划词记疑问 ⇒ 弹窗里带着一级标题（这一轮的提问）✓；拿不到用户提问时给占位 ✓ */
     assert.equal(await chatCapture.getByRole("textbox", { name: /一级标题/ }).getAttribute("placeholder"), "未命名提问");
     await chatCapture.getByRole("button", { name: "添加", exact: true }).click();

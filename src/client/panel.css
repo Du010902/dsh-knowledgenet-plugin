@@ -38,8 +38,7 @@
     color-mix(in srgb, var(--dsw-alias-label-primary) 9%, transparent) 0.7px,
     transparent 0.8px
   );
-  /* 对比色与阴影没有对应 token：前者是品牌前景色，后者是中性阴影，都不随主题走 */
-  --on-accent: #ffffff;
+  --on-accent: var(--dsw-alias-bg-layer-1);
   --shadow: 0 18px 55px rgba(0, 0, 0, 0.16);
   --shadow-soft: 0 5px 24px rgba(0, 0, 0, 0.1);
   --radius: 12px;
@@ -392,7 +391,7 @@
   z-index: 5;
   display: flex;
   flex-direction: column;
-  max-height: 264px;
+  max-height: min(250px, calc(100dvh - 64px));
   overflow: auto;
   padding: 4px;
   border: 0.5px solid var(--dsw-alias-border-l2);
@@ -951,45 +950,51 @@
 .kn-editor-content > .kn-editor-body { min-width: 0; }
 .kn-question-toggle[aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-text); }
 .kn-question-toggle { white-space: nowrap; }
-.kn-questions { flex: 0 0 min(33%, 330px); min-width: 220px; min-height: 0; overflow: auto; padding: 12px; border-inline-start: 1px solid var(--line); background: var(--canvas); }
+.kn-questions { flex: 0 0 min(33%, 330px); min-width: 230px; min-height: 0; overflow: auto; padding: 12px; border-inline-start: 1px solid var(--line); background: var(--canvas); overscroll-behavior: contain; scrollbar-width: thin; }
 .kn-questions-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
-.kn-questions-head small { grid-column: 1 / -1; }
+.kn-questions-head small { grid-column: 1 / -1; line-height: 1.55; }
 .kn-questions :is(small, p) { color: var(--muted); font-size: 12px; }
 .kn-questions ul { margin: 0; padding: 0; list-style: none; }
 .kn-question-row { display: flex; align-items: center; gap: 4px; min-height: 40px; }
 .kn-question-row + .kn-question-row { border-top: 1px solid var(--line); }
-.kn-question-row label { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 0; font-size: 13px; overflow-wrap: anywhere; }
+.kn-question-row label { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; cursor: pointer; }
+.kn-question-row label:hover { color: var(--accent-text); }
 .kn-question-row label:has(:checked) { color: var(--muted); }
 .kn-question-row input { width: 15px; height: 15px; margin: 0; flex: none; accent-color: var(--accent); }
 .kn-questions button, .kn-question-toggle { padding: 4px 8px; border: 0; border-radius: 6px; color: inherit; background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
 .kn-questions button:hover:not(:disabled), .kn-question-toggle:hover { background: var(--accent-soft); }
 .kn-questions button:disabled { opacity: .5; cursor: default; }
 .kn-questions-head button, .kn-question-form button[type="submit"] { background: var(--accent-soft); color: var(--accent-text); }
-.kn-question-actions { display: grid; place-items: center; flex: none; width: 28px; height: 28px; }
-.kn-question-form { display: grid; gap: 7px; padding: 9px; margin-block: 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
-.kn-question-form label { display: grid; gap: 4px; font-size: 12px; }
-.kn-question-form input { min-width: 0; padding: 5px; border: 1px solid var(--line); border-radius: 5px; color: inherit; background: transparent; font: inherit; }
+.kn-questions .kn-question-actions { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; color: var(--secondary); }
+.kn-question-actions:has(+ :popover-open) { color: var(--accent-text); background: var(--accent-soft); }
+.kn-question-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 10px; margin-block: 8px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface); }
+.kn-question-form label { display: grid; gap: 5px; font-size: 12px; }
+.kn-question-form input { width: 100%; min-width: 0; box-sizing: border-box; padding: 7px 8px; border: 1px solid var(--border); border-radius: 6px; color: inherit; background: var(--canvas); font: inherit; }
+.kn-question-form input:focus-visible { outline-offset: 0; }
+.kn-question-form button { min-height: 28px; }
 .kn-question-form > div { display: flex; justify-content: flex-end; gap: 4px; }
 .kn-question-menu { position: fixed; inset: auto; position-area: bottom span-left; position-try-fallbacks: flip-block; margin: 4px 0; width: min(220px, calc(100vw - 16px)); padding: 4px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); box-shadow: var(--shadow-soft); }
 .kn-question-menu button { display: block; width: 100%; padding: 6px 8px; text-align: start; }
 .kn-question-menu small { display: block; overflow-wrap: anywhere; }
 .kn-question-menu hr { margin: 2px 4px; border: 0; border-top: 1px solid var(--line); }
-.kn-question-menu .kn-question-delete, .kn-question-error { color: var(--dsw-alias-state-error-primary); }
-.kn-question-error { padding-block: 6px; font-size: 12px; }
+.kn-question-menu .kn-question-delete, .kn-question-error { color: var(--danger); }
+.kn-question-error { padding-block: 6px; font-size: 12px; overflow-wrap: anywhere; }
+.kn-question-error button { color: var(--accent-text); }
 /*
  * **两级疑问**（2026-11-30 用户要求 ✓）：一级 = 疑问的来源上下文（对话轮次 / 笔记 / 文档 ✓），
  * 二级 = 具体疑问 ✓。视觉上像"文件夹 + 行"：一级是一行（可折叠 / 有进度 / 有完成勾选 ✓），
  * 二级缩进挂在它下面，中间一条细线表示从属 ✓（照样只用主题 token ✓）。
  */
-.kn-question-group { margin-top: 6px; }
+.kn-question-group { margin-top: 9px; }
 .kn-question-group-head {
-  display: flex; align-items: center; gap: 4px; min-height: 32px;
-  padding: 2px 4px; border-radius: 6px;
+  display: flex; align-items: center; gap: 3px; min-height: 34px;
+  padding: 3px; border-radius: 7px;
+  background: color-mix(in srgb, var(--secondary) 7%, transparent);
 }
-.kn-question-group-head:hover { background: var(--dsw-alias-bg-layer-2); }
-.kn-question-group-toggle {
+.kn-question-group-head:hover { background: color-mix(in srgb, var(--secondary) 11%, transparent); }
+.kn-questions .kn-question-group-toggle {
   display: grid; place-items: center; flex: none;
-  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px;
+  width: 22px; height: 26px; padding: 0; border: 0; border-radius: 5px;
   color: var(--dsw-alias-label-secondary); background: transparent; cursor: pointer;
 }
 .kn-question-group-toggle:hover { background: var(--accent-soft); }
@@ -999,14 +1004,20 @@
   color: var(--text); background: transparent; font: inherit; font-size: 12px; font-weight: 600;
   text-align: start; cursor: pointer;
 }
-.kn-questions .kn-question-group-title { padding: 2px 2px; }
-.kn-question-group-title:hover { color: var(--accent-text); }
-.kn-question-group-progress {
-  flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums;
+.kn-questions .kn-question-group-title {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  padding: 1px 2px; color: var(--text); white-space: normal; overflow-wrap: anywhere;
+  font-weight: 600; line-height: 1.5;
 }
+.kn-questions button.kn-question-group-title:hover { color: var(--accent-text); }
+.kn-questions .kn-question-group-progress {
+  flex: none; color: var(--secondary); font-size: 11px; font-variant-numeric: tabular-nums;
+  padding: 2px 5px; background: var(--surface); border-radius: 5px;
+}
+.kn-question-group-head[data-complete="true"] .kn-question-group-progress { color: var(--success); background: color-mix(in srgb, var(--success) 10%, transparent); }
 .kn-question-group-check { display: grid; place-items: center; flex: none; padding: 2px; cursor: pointer; }
 .kn-question-group-check input { width: 14px; height: 14px; margin: 0; accent-color: var(--dsw-alias-state-success-primary); cursor: pointer; }
-.kn-question-group-actions { width: 24px; height: 24px; }
+.kn-questions .kn-question-group-actions { width: 24px; height: 26px; }
 .kn-question-group-head[data-processed="true"] .kn-question-group-title { color: var(--muted); }
 .kn-question-nudge {
   margin: 4px 4px 2px 24px; padding: 6px 8px; border-radius: 6px;
@@ -1017,7 +1028,7 @@
 .kn-question-group-body { min-width: 0; }
 .kn-question-group-flat { margin-top: 2px; }
 .kn-question-group-body > ul {
-  margin: 0 0 0 6px; padding: 0 0 0 8px;
+  margin: 2px 0 0 13px; padding: 0 0 0 10px;
   border-inline-start: 1px solid var(--line);
   list-style: none;
 }
@@ -2232,6 +2243,8 @@
 .kn-prompt-btn:hover {
   background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent));
 }
+.kn-prompt-btn:disabled { opacity: .48; cursor: default; }
+.kn-prompt[aria-busy="true"] { cursor: progress; }
 
 .kn-prompt-primary {
   border-color: var(--dsw-alias-brand-primary);
@@ -2247,6 +2260,7 @@
 
 .kn-prompt-error {
   margin-top: 8px;
+  overflow-wrap: anywhere;
   color: var(--dsw-alias-state-error-primary);
   font-size: 11.5px;
 }
@@ -2286,6 +2300,17 @@
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-faint);
 }
+.kn-refresh-error {
+  display: flex; align-items: center; flex: none; gap: 8px; padding: 5px 10px;
+  font-size: 12px; color: var(--danger); border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--danger) 6%, var(--surface));
+}
+.kn-refresh-error span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kn-refresh-error button { flex: none; color: var(--text); }
+@media (prefers-reduced-motion: no-preference) {
+  .kn-head-panel > button[aria-busy="true"] svg { animation: kn-refresh 1s linear infinite; }
+  @keyframes kn-refresh { to { transform: rotate(360deg); } }
+}
 .kn-search-list {
   top: calc(100% + 6px);
   padding: 5px;
@@ -2294,8 +2319,8 @@
   box-shadow: var(--shadow-soft);
 }
 .kn-search-item { min-height: 34px; padding: 7px 9px; border-radius: 6px; align-items: center; }
-.kn-search-item.is-active { background: var(--accent-soft); color: var(--text); }
-.kn-search-item-alias { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kn-search-item.is-active { background: var(--accent-soft); color: var(--text); box-shadow: inset 3px 0 var(--accent); }
+.kn-search-item-alias { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kn-search-empty { padding: 12px 9px; font-size: 12px; }
 
 .kn-sel { box-shadow: 0 2px 8px rgb(0 0 0 / 5%); }
@@ -2377,9 +2402,12 @@
 }
 @container (max-width: 340px) {
   .kn-editor-heading { padding-inline: 10px; }
-  .kn-editor-tools { gap: 4px; }
+  .kn-editor-tools { gap: 2px; }
+  .kn-editor-tools .kn-understanding-button { padding-inline: 5px; font-size: 11px; }
+  .kn-editor-tools > .kn-note-relations:not(.kn-node-conversations) { padding-left: 2px; }
   .kn-editor-tools .kn-note-relations > button,
-  .kn-editor-tools > .kn-question-toggle { padding-inline: 5px; font-size: 11px; }
+  .kn-editor-tools > .kn-question-toggle { padding-inline: 3px; font-size: 11px; }
+  .kn-questions { padding: 9px 10px; }
 }
 @container (max-width: 600px) {
   .kn-graph:has(.kn-sel) .universe-status { top: 60px; }
@@ -2391,7 +2419,25 @@
 .kn-prompt-body { margin-top: 5px; font-size: 12px; line-height: 1.65; }
 .kn-prompt-input { min-height: 36px; margin-top: 14px; border-radius: 8px; }
 .kn-prompt-suggest { padding: 4px; border-radius: 8px; }
-.kn-prompt-suggest-item { min-height: 30px; border-radius: 5px; }
+.kn-prompt-suggest-item, .kn-note-relations button.kn-relation-choice {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px;
+  padding: 6px 8px; border-radius: 6px; text-align: start;
+}
+:is(.kn-prompt-suggest-item, .kn-relation-choice) > :first-child {
+  flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+:is(.kn-prompt-suggest-item, .kn-relation-choice) > small, .kn-note-relation-item > small {
+  max-width: 48%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-size: 11px; color: var(--muted);
+}
+.kn-prompt-suggest-item[data-active="true"], .kn-prompt-suggest-item[aria-selected="true"] {
+  color: var(--accent-text); background: var(--accent-soft);
+}
+.kn-note-relations button.kn-relation-create {
+  display: block; width: 100%; padding: 8px; margin-top: 4px; min-height: 32px;
+  background: var(--accent-faint); color: var(--accent-text); text-align: start;
+  white-space: normal; overflow-wrap: anywhere;
+}
 .kn-prompt-actions { margin-top: 16px; flex-wrap: wrap; }
 .kn-prompt-btn { min-height: 32px; border-radius: 8px; }
 .kn-map-empty { gap: 8px; padding: 28px; }

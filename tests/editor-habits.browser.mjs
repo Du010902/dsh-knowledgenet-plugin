@@ -2,6 +2,39 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { startEditorBrowser } from './support/editor-browser.mjs';
 
+test('a late list-item frame cannot move the caret after typing or leaving the list', async t => {
+  const h = await startEditorBrowser();
+  t.after(() => h.close());
+  const { page } = h;
+  await h.mount('- first');
+  await page.locator('.ProseMirror li p').first().click();
+  await page.keyboard.press('End');
+  // Simulate fast typing by holding the next paint until the next keystrokes have landed.
+  const pause = async () => page.evaluate(() => {
+    const original = window.requestAnimationFrame;
+    const callbacks = [];
+    window.requestAnimationFrame = callback => -callbacks.push(callback);
+    window.resumePaint = () => {
+      window.requestAnimationFrame = original;
+      for (const callback of callbacks) callback(performance.now());
+    };
+  });
+  const resume = async () => page.evaluate(() => window.resumePaint());
+  await pause();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('sec');
+  await resume();
+  await page.keyboard.type('ond');
+  assert.equal(await page.locator('.ProseMirror li').last().innerText(), 'second');
+  await pause();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Enter');
+  await resume();
+  await page.keyboard.type('outside');
+  assert.match(await h.flush(), /second\n\noutside/);
+  assert.deepEqual(h.errors, []);
+});
+
 test('Markdown writing habits: real keyboard, paste ownership, read-only and undo', async () => {
   const h = await startEditorBrowser();
   const { page } = h;
@@ -219,13 +252,45 @@ test('nested list + formula: Enter stays in the formula; Ctrl+Enter exits withou
   } finally { await h.close(); }
 });
 
+test("formula boundary uses the current DOM caret before selectionchange", async t => {
+  const h = await startEditorBrowser();
+  t.after(() => h.close());
+  const { page } = h;
+  await h.mount("$$\nx = 1\n$$\n\nafter");
+  await page.locator(".codemirror-host.hidden .cm-content[data-language]").waitFor({ state: "attached" });
+  const after = page.locator(".ProseMirror p").filter({ hasText: "after" });
+  await after.click();
+  await page.keyboard.press("End");
+  const before = await h.flush();
+  // Deliver both changes in one event loop turn, before the editor sees selectionchange.
+  const intercepted = await after.evaluate(p => {
+    const editor = p.closest(".ProseMirror");
+    const selection = document.getSelection();
+    selection.collapse(p.firstChild, 0);
+    const key = new KeyboardEvent("keydown", {
+      key: "Backspace", keyCode: 8, bubbles: true, cancelable: true,
+    });
+    editor.dispatchEvent(key);
+    return key.defaultPrevented;
+  });
+  assert.equal(intercepted, true);
+  await page.waitForFunction(() => document.activeElement?.matches(".milkdown-code-block .cm-content"), null, {timeout: 3000});
+  assert.equal(await h.flush(), before);
+  assert.deepEqual(h.errors, []);
+});
+
 test('formula preview boundary: Backspace/Delete enters formula source instead of deleting the formula', async () => {
   const h = await startEditorBrowser();
   const { page } = h;
+  const waitForFormulaPreview = () => page.locator(
+    ".milkdown-code-block .codemirror-host.hidden .cm-content[data-language]",
+  ).waitFor({ state: "attached" });
+  const waitForFormulaFocus = () => page.waitForFunction(
+    () => document.activeElement?.matches(".milkdown-code-block .cm-content") === true,
+  );
   try {
     await h.mount("- 第一层\n  - 第二层\n\n$$\nx = 1\n$$\n\nafter");
-    await page.locator(".ProseMirror").waitFor();
-    await page.waitForTimeout(900);
+    await waitForFormulaPreview();
     const before = await h.flush();
     assert.equal(await page.locator(".milkdown-code-block .codemirror-host.hidden").count(), 1, "公式默认是「只看结果」✓");
 
@@ -233,32 +298,30 @@ test('formula preview boundary: Backspace/Delete enters formula source instead o
     await page.locator(".ProseMirror p").filter({ hasText: "after" }).click();
     await page.keyboard.press("Home");
     await page.keyboard.press("Backspace");
-    await page.waitForTimeout(300);
+    await waitForFormulaFocus();
     assert.equal(await h.flush(), before, "Backspace 不能吃掉公式或后面的段落 ✓");
     assert.equal(await page.locator(".milkdown-code-block .codemirror-host.hidden").count(), 0, "公式编辑栏已展开（不再只是看结果）✓");
     assert.equal(await page.evaluate(() => document.activeElement?.className), "cm-content", "光标进入公式源码编辑区 ✓");
 
     /* 公式上方段落末尾按 Delete：同理进入公式编辑栏 ✓ */
     await h.mount("before\n\n$$\nx = 1\n$$");
-    await page.locator(".ProseMirror").waitFor();
-    await page.waitForTimeout(900);
+    await waitForFormulaPreview();
     const beforeFormula = await h.flush();
     await page.locator(".ProseMirror p").filter({ hasText: "before" }).click();
     await page.keyboard.press("End");
     await page.keyboard.press("Delete");
-    await page.waitForTimeout(300);
+    await waitForFormulaFocus();
     assert.equal(await h.flush(), beforeFormula, "Delete 不能把公式正文并进段落 ✓");
     assert.equal(await page.evaluate(() => document.activeElement?.className), "cm-content", "Delete 也进入公式源码编辑区 ✓");
 
     /* 用户原场景：嵌套列表下方只有公式（下面就是空白区域），点空白按 Backspace ✓ */
     await h.mount("- 第一层\n  - 第二层\n\n$$\nx = 1\n$$");
-    await page.locator(".ProseMirror").waitFor();
-    await page.waitForTimeout(900);
+    await waitForFormulaPreview();
     const blankBefore = await h.flush();
     const formulaBox = await page.locator(".milkdown-code-block").boundingBox();
     await page.mouse.click(formulaBox.x + 80, formulaBox.y + formulaBox.height + 25);
     await page.keyboard.press("Backspace");
-    await page.waitForTimeout(300);
+    await waitForFormulaFocus();
     assert.equal(await h.flush(), blankBefore, "空白区域 Backspace 不能删除公式 ✓");
     assert.equal(await page.evaluate(() => document.activeElement?.className), "cm-content", "空白区域 Backspace 进入公式编辑栏 ✓");
     assert.deepEqual(h.errors, []);

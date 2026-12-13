@@ -707,7 +707,18 @@ function isFormulaHost(host: HTMLElement): boolean {
 function adjacentFormulaHost(view: ProseMirrorView, key: "Backspace" | "Delete"): HTMLElement | null {
   const selection = view.state.selection;
   if (!(selection instanceof TextSelection) || !selection.empty) return null;
-  const $from = selection.$from;
+  let $from = selection.$from;
+  // Home / End 后立即删除时，原生光标已移动，ProseMirror 可能还没收到 selectionchange。
+  // 只读取本编辑器内的折叠光标，不能把选区删除误判为打开公式。
+  const tree = view.root as Document | (ShadowRoot & { getSelection?: () => Selection | null });
+  const native = tree.getSelection?.() ?? view.dom.ownerDocument.getSelection();
+  if (native?.focusNode && view.dom.contains(native.focusNode)) {
+    if (!native.isCollapsed) return null;
+    try {
+      const position = view.posAtDOM(native.focusNode, native.focusOffset);
+      if (position !== $from.pos) $from = view.state.doc.resolve(position);
+    } catch { /* 正在更新的节点可能还没有对应的文档位置，沿用编辑器选区。 */ }
+  }
   if ($from.parent.type.name !== "paragraph") return null;
   const depth = $from.depth;
   const parent = $from.node(depth - 1);
@@ -2532,8 +2543,8 @@ export function MarkdownRichEditor(props: {
       const clip = (event as ClipboardEvent).clipboardData;
       if (clip === null || clip === undefined) return;
       const root = hostRef.current?.getRootNode?.() as Document | ShadowRoot | null;
-      const shadowSelection = root !== null && "getSelection" in root
-        ? (root as ShadowRoot & { getSelection?: () => Selection | null }).getSelection?.() ?? null
+      const shadowSelection = root && "getSelection" in root && typeof root.getSelection === "function"
+        ? root.getSelection()
         : null;
       const selection = shadowSelection ?? window.getSelection();
       if (selection === null || selection.isCollapsed || selection.rangeCount === 0) return;

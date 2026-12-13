@@ -21,7 +21,7 @@ import { QUESTION_ZH } from "./node-questions-client.ts";
  * 旧的二维聚焦视图没有复活 ✗；三维视图套了错误边界：WebGL/Worker 出问题时给一条可读提示，
  * 而不是把整个面板从槽位里摘掉；引擎**常驻挂载**（不可见只做显隐），免得反复重建 WebGL 上下文 ✗。
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import type { GraphSnapshot } from "../vendor/upstream/data/types.ts";
 import { GraphUniverse } from "../vendor/upstream/components/GraphUniverse.tsx";
@@ -36,20 +36,20 @@ import { rememberSessionId } from "./chat-selection.ts";
 import { LIBRARY_CHANGED_EVENT, clearCurrentContext, publishCurrentContext } from "./current-context.ts";
 import { PlanReview } from "./PlanReview.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
-import { NodeDocumentEditor } from "./NodeDocumentEditor.tsx";
+import { NodeDocumentEditor, type DraftHandle } from "./NodeDocumentEditor.tsx";
 import { ConfirmDialog } from "./ConfirmDialog.tsx";
 import { libraryKeyOf } from "./view-cache.ts";
 import { forgetOpenEditor, openEditorNode, rememberOpenEditor } from "./open-editor.ts";
 import { draftKey, forgetDraft, leaveLabels } from "./node-document-state.ts";
 import { RELAYOUT_EVENT } from "./interior-controller.ts";
 import { BackArrowIcon, RefreshRingIcon, RelayoutTreeIcon, SearchGlyphIcon, SubmitArrowIcon } from "./PanelIcon.tsx";
-import { rankNodes, type NodeMatch, type SearchableNode } from "./node-search.ts";
+import { duplicateTitles, nodeDetail, rankNodes, revealOption, type NodeMatch, type SearchableNode } from "./node-search.ts";
 import { ShadowPanel } from "./shadow.tsx";
 import { pickWorkspacePath, resolvePanelTarget } from "./workspace-path.ts";
 /** 相机命令类型取自上游（`focusNode` / `fitAll` 都在里面），别在本地再写一份窄的 */
 import type { CameraCommand } from "../vendor/upstream/graph3d/types.ts";
 
-type EditAction = { kind: "open"; nodeId: string } | { kind: "close" }
+type EditAction = { kind: "open"; nodeId: string; locate?: boolean } | { kind: "close" }
   | { kind: "conversation"; sessionId: string; source?: ChatQuestionSource };
 
 interface PanelPayload {
@@ -201,7 +201,7 @@ type PanelTarget = { kind: "root" | "session"; value: string } | undefined;
  * @param props - 与内层组件相同（用 Parameters 取，避免重复写一遍类型）。
  * @returns 出错时给提示，正常时原样渲染。
  */
-export function GraphPanel(props: Parameters<typeof GraphPanelInner>[0]): ReactNode {
+export function GraphPanel(props: GraphPanelProps): ReactNode {
   /* 出错兜底也要跟随语言 ✓（用插件自己的绑定 ✓：这里不能用 `useMemo` + `makeTranslator(props.t…)` ✗ ——
    * 那条"不许先用后声明"的测试会把 `props.t` 看成后面才声明的 `t` ✓（真事 ✓）） */
   return (
@@ -212,12 +212,12 @@ export function GraphPanel(props: Parameters<typeof GraphPanelInner>[0]): ReactN
         </div>
       }
     >
-      <GraphPanelInner {...props} />
+      <WorkspacePanel {...props} />
     </ErrorBoundary>
   );
 }
 
-function GraphPanelInner(props: {
+interface GraphPanelProps {
   t?: unknown;
   /** 标准 props：会话作用域插槽会给 */
   sessionId?: string;
@@ -225,7 +225,30 @@ function GraphPanelInner(props: {
   useWorkspaces?: (selector: (snapshot: unknown) => unknown) => unknown;
   /** 框架注入的信息钩子：从标签页的 navigation params 里读用户点选的库根 */
   useTabInfo?: () => { tab?: { navigation?: { params?: unknown } } };
-}) {
+}
+
+/** 切库时同步隔离图、编辑器、对话框和异步任务。同一库内换会话保留面板与草稿。 */
+function WorkspacePanel(props: GraphPanelProps) {
+  const identity = useCallback((snapshot: unknown) => snapshot, []);
+  const snapshot = props.useWorkspaces?.(identity);
+  const workspacePath = pickWorkspacePath(snapshot, props.sessionId);
+  let overrideRoot: string | undefined;
+  try {
+    const params = props.useTabInfo?.()?.tab?.navigation?.params as
+      | { root?: unknown; knowledgenet?: { root?: unknown } } | undefined;
+    const candidate = params?.root ?? params?.knowledgenet?.root;
+    if (typeof candidate === "string" && candidate.trim()) overrideRoot = candidate;
+  } catch { /* 老版本没有标签页参数。 */ }
+  const sessionId = workspacePath ? undefined : props.sessionId;
+  const fallbackRoot = workspacePath || sessionId ? undefined : overrideRoot;
+  const target = useMemo(() => resolvePanelTarget({ workspacePath, sessionId, overrideRoot: fallbackRoot }),
+    [workspacePath, sessionId, fallbackRoot]);
+  return <GraphPanelInner key={JSON.stringify(target) ?? "default"} {...props}
+    workspacePath={workspacePath} target={target} />;
+}
+
+function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; target: PanelTarget }) {
+  const { workspacePath, target } = props;
   /*
    * **翻译函数必须稳定**：`makeTranslator` 每次调用都返回新函数 ✗，
    * 而 `load` 曾经把 `t` 放进依赖 ⇒ `load` 每次渲染都变 ⇒ `useEffect([load])` 每渲染都跑
@@ -271,6 +294,10 @@ function GraphPanelInner(props: {
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   /** 编辑器当前是否有未保存改动（由编辑器上报 ✓） */
   const [editorDirty, setEditorDirty] = useState(false);
+  const draftHandle = useRef<DraftHandle | null>(null);
+  // 宿主直接卸载整个工作区时没有关闭事件。子编辑器销毁前补取最后的输入。
+  // 在面板层处理，避免覆盖用户在关闭笔记时明确选择的「放弃修改」。
+  useLayoutEffect(() => () => { draftHandle.current?.cachePendingEdit(); }, []);
   /** 「保存并继续」的触发计数：+1 ⇒ 编辑器保存，成功后在 onSaved 里完成待办 ✓ */
   const [editorSaveNonce, setEditorSaveNonce] = useState(0);
   /** 编辑器是否正在保存（弹窗据此显示"保存中"、禁用"放弃修改" ✓ —— 复查 P2-2 ✓） */
@@ -309,11 +336,9 @@ function GraphPanelInner(props: {
         tRef.current("questionUnavailable"), tRef.current("questionMissingChatExcerpt"));
       return;
     }
-    /*
-     * 关掉编辑器**必须先清掉"这个库还开着编辑器"的记忆** ✗ ——
-     * 否则那条 effect 会看到"记录里有、state 是 null"又把编辑器恢复回来（关不掉 ✓）。
-     */
+    // 先清记忆，避免关闭后立即被恢复。
     if (next.kind === "close") forgetOpenEditor(libraryKeyRef.current);
+    if (next.kind === "open" && next.locate) pendingFocusRef.current = next.nodeId;
     if (next.kind === "open") setFocusId(next.nodeId);
     setEditingNodeId(next.kind === "open" ? next.nodeId : null);
   }, []);
@@ -332,6 +357,11 @@ function GraphPanelInner(props: {
      * 未保存的内容就留在编辑器里，编辑器本身不关、不重挂 ✓。
      */
     if (next.kind === "conversation") { applyEdit(next); return; }
+    if (next.kind === "open" && draftHandle.current) {
+      const dirty = draftHandle.current.checkDirty();
+      if (dirty === null) return;
+      freshDirty = dirty;
+    }
     if (freshDirty ?? editorDirty) {
       setLeaveDialog(next);
       return;
@@ -438,18 +468,6 @@ function GraphPanelInner(props: {
   const [attempt, setAttempt] = useState(0);
 
   /*
-   * 「和当前工作区绑定」：不再让用户填库根。工作区路径来自标准 props 快照
-   * （`useWorkspaces().items[].path`，用 sessionIds 对上当前会话），拿不到就退到会话 id，
-   * 由宿主按该会话的 cwd 去找最近的 library.json。
-   */
-  const identity = useMemo(() => (snapshot: unknown) => snapshot, []);
-  const workspaceSnapshot = props.useWorkspaces === undefined ? undefined : props.useWorkspaces(identity);
-  const workspacePath = useMemo(
-    () => pickWorkspacePath(workspaceSnapshot, props.sessionId),
-    [workspaceSnapshot, props.sessionId],
-  );
-
-  /*
    * **知识库身份**：作为 prop **显式**交给图谱组件，再由组件交给引擎（引擎构造时绑定到实例）✓
    *
    * 为什么不写成"渲染期设一个全局变量、引擎稍后去读" ✗：
@@ -483,44 +501,6 @@ function GraphPanelInner(props: {
     setEditingNodeId(restored);
   }, [libraryKey, editingNodeId]);
 
-  /*
-   * 标签页 params 里的 root：用户从左侧栏「知识库」区块点了某个库。
-   * 这是最明确的意图，优先于工作区绑定。信息钩子只能在渲染期调用，所以放在这里取。
-   */
-  let overrideRoot: string | undefined;
-  if (props.useTabInfo !== undefined) {
-    try {
-      const params = props.useTabInfo()?.tab?.navigation?.params as
-        | { root?: unknown; knowledgenet?: { root?: unknown } }
-        | undefined;
-      const candidate = params?.root ?? params?.knowledgenet?.root;
-      if (typeof candidate === "string" && candidate.trim() !== "") overrideRoot = candidate;
-    } catch {
-      // 取不到就按工作区绑定，不要因为一个信息钩子让面板打不开
-    }
-  }
-
-  /*
-   * 过期 root 的自我修复开关。
-   *
-   * 为什么需要：标签页 params 里的 root 是**开标签页那一刻**的意图，会一直留着。
-   * 如果那个库被搬走/删掉（或你换了模型：库现在必须在 `<工作区>/.dsh_knowledge/`），
-   * 面板会永远卡在同一句"还没有可用的知识库"✗ —— 让人以为插件坏了。
-   * 所以：用显式 root 取数失败时，**自动退回"跟随当前工作区"**再试一次（并上报留痕）。
-   */
-  const [ignoreOverride, setIgnoreOverride] = useState(false);
-  const fallbackRef = useRef(false);
-
-
-  const target = useMemo<PanelTarget>(
-    () => resolvePanelTarget({
-      overrideRoot: ignoreOverride ? undefined : overrideRoot,
-      workspacePath,
-      sessionId: props.sessionId,
-    }),
-    [ignoreOverride, overrideRoot, workspacePath, props.sessionId],
-  );
-
   /**
    * 编辑器的库目标：**必须稳定** ✗ —— 每次渲染新建对象会让编辑器重新读盘并冲掉草稿
    * （复查 P1-1 的头号问题）。这里按 root/sessionId 固化 ✓。
@@ -528,13 +508,14 @@ function GraphPanelInner(props: {
    * **必须排在 `target` 之后**（TDZ ✗：`useMemo` 工厂在渲染期立即求值 ✓）。
    */
   const editingTarget = useMemo(() => {
-    if (target === undefined) return { sessionId: props.sessionId };
+    if (target === undefined) return {};
     return target.kind === "root" ? { root: target.value } : { sessionId: target.value };
-  }, [target, props.sessionId]);
+  }, [target]);
 
   /** 诊断上报也固化（编辑器内部用 ref 保管，这里再稳一层更省心 ✓） */
   const editorReport = useCallback((step: string, detail: unknown): void => {
-    void reportDiag("note-editor", step, detail ?? null);
+    void reportDiag("note-editor", step, typeof detail === "object" && detail !== null
+      ? { ...detail } : detail == null ? null : String(detail));
   }, []);
 
   /**
@@ -577,10 +558,16 @@ function GraphPanelInner(props: {
   const retryTimerRef = useRef<number | null>(null);
   /** 图区容器：用 IntersectionObserver 判断"面板是否真的看得见" ✓ */
   const graphHostRef = useRef<HTMLDivElement | null>(null);
+  const [graphHost, setGraphHost] = useState<HTMLDivElement | null>(null);
+  const attachGraph = useCallback((node: HTMLDivElement | null) => {
+    graphHostRef.current = node;
+    setGraphHost(node);
+  }, []);
+  const mounted = useRef(false);
   const [visible, setVisible] = useState(true);
 
   useEffect(() => {
-    const node = graphHostRef.current;
+    const node = focusView;
     if (node === null || typeof IntersectionObserver === "undefined") return undefined;
     const observer = new IntersectionObserver(
       (entries) => {
@@ -591,7 +578,7 @@ function GraphPanelInner(props: {
     );
     observer.observe(node);
     return () => { observer.disconnect(); };
-  }, []);
+  }, [focusView]);
 
   /*
    * **画布不要那圈焦点环**（用户两次反馈："点击之后这个边框会变得高亮" / "怎么又变成高亮了"）。
@@ -605,7 +592,7 @@ function GraphPanelInner(props: {
    * - 键盘可达性由**我们自己打的标记**承担：Tab 键打上 `data-keyboard-focus`、指针按下清掉 ✓。
    */
   useEffect(() => {
-    const host = graphHostRef.current;
+    const host = graphHost;
     if (host === null) return undefined;
     const canvas = (): Element | null => host.querySelector(".universe");
     const markPointerFocus = (): void => {
@@ -630,19 +617,25 @@ function GraphPanelInner(props: {
       host.removeEventListener("focusout", clearPointerFocus, true);
       window.removeEventListener("keydown", markKeyboardFocus, true);
     };
-  }, []);
+  }, [graphHost]);
 
   // 卸载时收尾：取消在飞的请求、清掉重试定时器（否则回调会打到已卸载的组件上 ✓）
-  useEffect(() => () => {
-    abortRef.current?.abort();
-    abortRef.current = null;
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      seqRef.current += 1;
+      abortRef.current?.abort();
+      if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+    };
+  }, []);
+
+  const load = useCallback(async (options: { refresh?: boolean } = {}) => {
+    if (!mounted.current) return;
     if (retryTimerRef.current !== null) {
       window.clearTimeout(retryTimerRef.current);
       retryTimerRef.current = null;
     }
-  }, []);
-
-  const load = useCallback(async (options: { refresh?: boolean } = {}) => {
     const seq = seqRef.current + 1;
     seqRef.current = seq;
     const t = tRef.current;
@@ -670,11 +663,11 @@ function GraphPanelInner(props: {
       }
       if (seq !== seqRef.current) return; // 过期响应：丢弃，别覆盖最新一次
       if (body === null) {
-        setPayload(null);
         setError(t("routeNotReady"));
         return;
       }
       if (body.ok === true) {
+        creatingRef.current = false;
         setPayload(body);
         setError(null);
         return;
@@ -691,6 +684,7 @@ function GraphPanelInner(props: {
         creatingRef.current = true;
         try {
           const created = await fetch(GRAPH_API_ROUTE, {
+            signal: controller.signal,
             method: "POST",
             headers: { "content-type": "application/json", accept: "application/json" },
             credentials: "same-origin",
@@ -699,7 +693,8 @@ function GraphPanelInner(props: {
           const outcome = (await created.json().catch(() => null)) as
             | { ok?: boolean; error?: { code?: string; message?: string } }
             | null;
-          if (outcome?.ok !== true) {
+          if (seq !== seqRef.current || controller.signal.aborted) return;
+          if (outcome?.ok !== true && outcome?.error?.code !== "already_exists") {
             /*
              * **失败必须说出来**：之前这里是 `catch {}` 直接吞掉 ✗ ⇒ 用户只看到"还没有知识库"，
              * 反复点击也建不出来，完全不知道原因（实测：目录里残留了 `Backup/`、`Nodes/`，
@@ -707,14 +702,13 @@ function GraphPanelInner(props: {
              */
             const code = outcome?.error?.code ?? "unknown";
             void reportDiag("graph-panel", "auto-create-library", `failed:${code}`);
-            setPayload(null);
             setError(`${t("autoCreateFailed")}：[${code}] ${outcome?.error?.message ?? ""}`);
             return;
           }
           void reportDiag("graph-panel", "auto-create-library", "ok");
         } catch (cause) {
+          if (seq !== seqRef.current || controller.signal.aborted) return;
           void reportDiag("graph-panel", "auto-create-library", "threw");
-          setPayload(null);
           setError(`${t("autoCreateFailed")}：${cause instanceof Error ? cause.message : String(cause)}`);
           return;
         }
@@ -722,19 +716,6 @@ function GraphPanelInner(props: {
         return;
       }
 
-      /*
-       * **过期显式 root 的自我修复**：带着标签页里的旧 root 取数失败时，退回"跟随当前工作区"
-       * 再试一次（只做一次，避免来回打转）。没有这一步的话，被搬走/删掉的旧库会让面板
-       * 永远停在错误上 ✗。
-       */
-      if (target.kind === "root" && !fallbackRef.current) {
-        fallbackRef.current = true;
-        void reportDiag("graph-panel", "root-fallback", body.error?.code ?? "error");
-        setIgnoreOverride(true);
-        return;
-      }
-
-      setPayload(null);
       /*
        * 错误里带上**错误码**：`library_missing`（还没建库）/ `library_unavailable`（显式 root 不是库）
        * / `session_unknown`（宿主还没拿到工作区）三种情况的表现完全不同，带码就能一眼定位。
@@ -756,7 +737,6 @@ function GraphPanelInner(props: {
        * `AbortError` ✗，如果不过滤就会把新工作区的界面刷成错误状态 ✓。
        */
       if (seq !== seqRef.current || (cause instanceof Error && cause.name === "AbortError")) return;
-      setPayload(null);
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
       if (seq === seqRef.current) setLoading(false);
@@ -786,6 +766,7 @@ function GraphPanelInner(props: {
    *     —— 之前新节点会落在视野外，界面上只提示"选中节点在视野外·按 F 返回" ✗。
    */
   useEffect(() => {
+    if (!visible) return;
     const onLibraryChanged = (): void => {
       void load({ refresh: true });
       setRelayoutToken((value) => value + 1);
@@ -793,7 +774,14 @@ function GraphPanelInner(props: {
     };
     window.addEventListener(LIBRARY_CHANGED_EVENT, onLibraryChanged);
     return () => { window.removeEventListener(LIBRARY_CHANGED_EVENT, onLibraryChanged); };
-  }, [load, fitWholeGraph]);
+  }, [load, fitWholeGraph, visible]);
+
+  const refresh = (): void => {
+    if (refreshing) return;
+    creatingRef.current = false;
+    setRefreshing(true);
+    void load({ refresh: true }).finally(() => { setRefreshing(false); });
+  };
 
   const updateUnderstanding = useCallback((states: Record<string, boolean>) => { setPayload(current => current ? { ...current, understanding: states } : current); }, []);
   const graph = useMemo<GraphSnapshot | null>(() => {
@@ -927,11 +915,11 @@ function GraphPanelInner(props: {
    */
   useEffect(() => {
     const target = pendingFocusRef.current;
-    if (target === null) return;
+    if (target === null || !visibleIds.has(target)) return;
     pendingFocusRef.current = null;
     fitSeqRef.current += 1;
     setCameraCommand({ seq: fitSeqRef.current, type: "focusNode", nodeId: target, source: "toolbar" });
-  }, [islandId]);
+  }, [islandId, visibleIds, editingNodeId]);
 
   /* 每座岛各记各的选中节点（"每个群单独记住选择" ✓） */
   useEffect(() => {
@@ -952,10 +940,13 @@ function GraphPanelInner(props: {
     if (host === null) return undefined;
     const timer = window.setTimeout(() => {
       const canvas = host.querySelector(".universe");
+      const tree = host.getRootNode();
+      if (tree instanceof ShadowRoot && tree.activeElement && tree.activeElement !== canvas) return;
+      if (document.activeElement !== document.body && document.activeElement !== (tree as ShadowRoot).host) return;
       if (canvas instanceof HTMLElement) canvas.focus({ preventScroll: true });
     }, 30);
     return () => { window.clearTimeout(timer); };
-  }, [islandId, editingNodeId]);
+  }, [islandId, editingNodeId, graphHost]);
 
   /*
    * 编辑器打开时，如果当前只看某个节点群、而被编辑的节点**不在这个群里**
@@ -1001,11 +992,18 @@ function GraphPanelInner(props: {
   const searchOpen = searchQuery.trim() !== "" && searchFocused;
   /** 当前高亮第几条候选（↑↓ 移动、鼠标悬停也会高亮；回车聚焦的就是它 ✓） */
   const [searchActive, setSearchActive] = useState(0);
+  const searchList = useRef<HTMLDivElement>(null);
+  const duplicates = useMemo(() => duplicateTitles(graph?.nodes ?? []), [graph]);
   /*
    * 关键词一变，高亮回到第一条。
    * 少了这一步，候选从 5 条变成 1 条时高亮可能停在下标 4 ⇒ 回车什么都不发生（"点了没反应" ✗）。
    */
   useEffect(() => { setSearchActive(0); }, [searchQuery]);
+  useEffect(() => {
+    if (!searchOpen) return;
+    if (searchActive >= searchMatches.length && searchActive > 0) setSearchActive(0);
+    else revealOption(searchList.current, searchActive);
+  }, [searchOpen, searchActive, searchMatches]);
 
   /**
    * 聚焦候选里的第 `index` 条（用户点它，或回车时聚焦当前高亮那条 ✓）。
@@ -1015,6 +1013,12 @@ function GraphPanelInner(props: {
     const hit = searchMatches[index];
     if (hit === undefined) return;
     void reportDiag("graph-panel", "search-focus", `${hit.via}:${hit.score}`);
+    // 笔记切换先完成未保存确认。取消后原节点、镜头和草稿都要留在原处。
+    if (editingNodeId !== null && editingNodeId !== hit.node.id) {
+      requestEdit({ kind: "open", nodeId: hit.node.id, locate: true });
+      setSearchQuery("");
+      return;
+    }
     /* 命中节点所在的群：搜索必须把用户**带到能看到这个节点的视图**里 ✗ */
     const owner = mapModel?.nodeToIsland.get(hit.node.id) ?? null;
     if (islandId === null || owner === islandId) {
@@ -1031,7 +1035,7 @@ function GraphPanelInner(props: {
 
   /** 回车 / 点右侧箭头：聚焦**当前高亮**那条候选（高亮在界面上是可见的，所以不是"替你决定"✓） */
   const submitSearch = (): void => {
-    if (searchQuery.trim() === "") return;
+    if (searchQuery.trim() === "" || editorSaving) return;
     if (searchMatches.length === 0) {
       void reportDiag("graph-panel", "search-miss", "no-match");
       return;
@@ -1104,7 +1108,7 @@ function GraphPanelInner(props: {
     void reportDiagOnce("focus-incident", "graph-focus", "incident", {
       focus: String(effectiveFocus).slice(0, 12),
       incident: incident.length,
-      types: incident.map((edge: { type?: string }) => String(edge.type ?? "?")),
+      types: incident.map(edge => edge.relationType ?? "?"),
       total: graph.edges.length,
     });
   }, [effectiveFocus, graph]);
@@ -1201,7 +1205,8 @@ function GraphPanelInner(props: {
           className="kn-btn kn-icon-btn"
           aria-label={t("refresh")}
           title={t("refreshHint")}
-          onClick={() => { setRefreshing(true); void load({ refresh: true }).finally(() => { setRefreshing(false); }); }}
+          onClick={refresh}
+          aria-busy={refreshing}
           disabled={refreshing}
         >
           <RefreshRingIcon />
@@ -1235,28 +1240,36 @@ function GraphPanelInner(props: {
             <input
               className="kn-search-field"
               type="search"
+              aria-haspopup="listbox"
+              aria-autocomplete="list"
+              autoComplete="off"
               value={searchQuery}
               aria-label={t("searchPlaceholder")}
               placeholder={t("searchPlaceholder")}
               spellCheck={false}
               aria-expanded={searchOpen}
-              aria-controls={SEARCH_LIST_ID}
+              aria-controls={searchOpen ? SEARCH_LIST_ID : undefined}
               aria-activedescendant={searchOpen && searchMatches.length > 0 ? `${SEARCH_LIST_ID}-${searchActive}` : undefined}
               onChange={(event) => { setSearchQuery(event.currentTarget.value); }}
               onKeyDown={(event) => {
                 /* ↑↓ 在候选间移动；Esc 收起（清空关键词）。回车交给 form 的 submit ✓ */
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                if (searchQuery.trim() === "") return;
                 if (event.key === "ArrowDown") {
                   event.preventDefault();
+                  event.stopPropagation();
                   setSearchActive((index) => (searchMatches.length === 0 ? 0 : Math.min(searchMatches.length - 1, index + 1)));
                   return;
                 }
                 if (event.key === "ArrowUp") {
                   event.preventDefault();
+                  event.stopPropagation();
                   setSearchActive((index) => Math.max(0, index - 1));
                   return;
                 }
                 if (event.key === "Escape") {
                   event.preventDefault();
+                  event.stopPropagation();
                   setSearchQuery("");
                 }
               }}
@@ -1272,26 +1285,29 @@ function GraphPanelInner(props: {
               * 还盖住状态文字，太长了 ✗。
               */}
             {searchOpen ? (
-              <div className="kn-search-list" id={SEARCH_LIST_ID} role="listbox" aria-label={t("searchResults")}>
+              <div className="kn-search-list" ref={searchList} id={SEARCH_LIST_ID} role="listbox" aria-label={t("searchResults")}>
                 {searchMissed ? (
-                  <div className="kn-search-empty">{t("searchMiss")}</div>
+                  <div className="kn-search-empty" role="status">{t("searchMiss")}</div>
                 ) : searchMatches.map((hit, index) => (
                   <button
                     key={hit.node.id}
                     id={`${SEARCH_LIST_ID}-${index}`}
                     type="button"
                     role="option"
+                    tabIndex={-1}
+                    title={duplicates.has(hit.node.title) ? `${hit.node.title} · ${nodeDetail(hit.node)}` : hit.node.title}
                     aria-selected={index === searchActive}
                     className={index === searchActive ? "kn-search-item is-active" : "kn-search-item"}
                     /* 悬停即高亮（与键盘高亮同一个状态，避免"看到的是这条、回车飞的是那条"✗） */
-                    onMouseEnter={() => { setSearchActive(index); }}
+                    onMouseMove={() => { setSearchActive(index); }}
                     /* 按下别把输入框的焦点抢走：抢走会触发 blur ⇒ 候选先被收起来，click 就落空了 ✗ */
                     onMouseDown={(event) => { event.preventDefault(); }}
                     onClick={() => { focusSearchResult(index); }}
                   >
                     <span className="kn-search-item-title">{hit.node.title}</span>
                     {/* 别名命中时把命中的那段别名也显示出来，用户才知道"为什么它会被列出来"✓ */}
-                    {hit.via === "alias" ? <span className="kn-search-item-alias">{hit.matched}</span> : null}
+                    {duplicates.has(hit.node.title) ? <span className="kn-search-item-alias">{nodeDetail(hit.node)}</span>
+                      : hit.via === "alias" ? <span className="kn-search-item-alias">{hit.matched}</span> : null}
                   </button>
                 ))}
               </div>
@@ -1302,7 +1318,7 @@ function GraphPanelInner(props: {
             className="kn-icon-btn"
             aria-label={t("searchGo")}
             title={t("searchGo")}
-            disabled={searchQuery.trim() === ""}
+            disabled={searchQuery.trim() === "" || !searchMatches.length || editorSaving}
           >
             <SubmitArrowIcon />
           </button>
@@ -1310,6 +1326,12 @@ function GraphPanelInner(props: {
 
       </div>
 
+      {error !== null && graph !== null ? (
+        <div className="kn-refresh-error" role="alert">
+          <span title={error}>{t("failed")} — {error}</span>
+          <button type="button" className="kn-btn" disabled={loading} onClick={refresh}>{t("questionRetry")}</button>
+        </div>
+      ) : null}
       {spaceNotice !== null ? <div className="kn-warn kn-warn-inline">{spaceNotice}</div> : null}
 
       {/*
@@ -1344,17 +1366,18 @@ function GraphPanelInner(props: {
       />
 
       <div className="kn-graph" data-understanding="true">
-        {error !== null ? (
-          <div className="kn-msg kn-body">
+        {error !== null && graph === null ? (
+          <div className="kn-msg kn-body" role="alert">
             <div className="kn-error">{t("failed")} — {error}</div>
             <div className="kn-dim">{t("workspaceHint")}</div>
+            <button type="button" className="kn-btn" disabled={loading} onClick={refresh}>{t("questionRetry")}</button>
           </div>
         ) : graph === null ? (
-          <div className="kn-msg">{t("loading")}</div>
+          <div className="kn-msg" role="status">{t("loading")}</div>
         ) : (
           <div
             className="graph"
-            ref={graphHostRef}
+            ref={attachGraph}
             /*
              * **空白右键的兜底（捕获阶段）**。
              *
@@ -1385,7 +1408,7 @@ function GraphPanelInner(props: {
              * 编辑器 / 三选一 / 搜索候选打开时不动（编辑器里的 Esc 归编辑器自己 ✓）。
              */
             onKeyDown={(event) => {
-              if (event.key !== "Escape") return;
+              if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
               if (editingNodeId !== null || leaveDialog !== null) return;
               if (searchQuery.trim() !== "") return;
               const target = event.target as Element | null;
@@ -1439,6 +1462,7 @@ function GraphPanelInner(props: {
                   command={cameraCommand}
                   relayoutToken={relayoutToken}
                   libraryKey={sceneLibraryKey}
+                  onFallback={() => setSpaceNotice(t("spaceFailed"))}
                   onEnter={(id: string) => setFocusId(id)}
                 />
                 ) : null}
@@ -1452,7 +1476,7 @@ function GraphPanelInner(props: {
              */}
             {selectedNode !== null && editingNodeId === null ? (
               <div className="kn-sel">
-                <span className="kn-sel-title">{selectedNode.title}</span>
+                <span className="kn-sel-title" title={selectedNode.title}>{selectedNode.title}</span>
                 <span className={`kn-sel-status ${selectedNode.understood ? "is-done" : "is-todo"}`}>
                   <span className="kn-sel-status-dot" aria-hidden="true" />
                   {t(selectedNode.understood ? "understood" : "notUnderstood")}
@@ -1493,6 +1517,7 @@ function GraphPanelInner(props: {
                 t={props.t}
                 saveNonce={editorSaveNonce}
                 onDirtyChange={setEditorDirty}
+                draftHandle={draftHandle}
                 onSaveOutcome={onEditorSaveOutcome}
                 onSaveableChange={setEditorSaveable}
                 /*
@@ -1532,7 +1557,7 @@ function GraphPanelInner(props: {
                     if (!(adopted && next === document.nodeId)) {
                       if (pending.kind === "conversation") applyEdit(pending);
                       else if (next === null) applyEdit({ kind: "close" });
-                      else applyEdit({ kind: "open", nodeId: next });
+                      else applyEdit({ kind: "open", nodeId: next, locate: pending.kind === "open" && pending.locate });
                     }
                   }
                   void load({ refresh: true });
@@ -1563,7 +1588,7 @@ function GraphPanelInner(props: {
               />
             ) : null}
             {/* 右键菜单：节点加前置 / 连线删依赖（上游两种视图都会派发 window 事件） */}
-            <GraphContextMenu
+            {visible ? <GraphContextMenu
               t={t}
               nodes={graph.nodes}
               edges={graph.edges}
@@ -1610,7 +1635,7 @@ function GraphPanelInner(props: {
                 createAnyway: t("createAnyway"),
                 failed: t("menuFailed"),
               }}
-            />
+            /> : null}
           </div>
         )}
       </div>

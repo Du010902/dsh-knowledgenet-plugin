@@ -19,7 +19,7 @@ import { readUnderstanding, setUnderstanding } from "./understanding.ts";
 
 import { RepositoryError } from "../vendor/upstream/data/errors.ts";
 import { GRAPH_API_PATH, GRAPH_API_ROUTE } from "../shared/routes.ts";
-import { createLibrary, describeFolder, isLibraryRoot, invalidateLibrary, lastLibraryRoot, loadLibrary, resolveLibraryRoot } from "./library.ts";
+import { createLibrary, describeFolder, isLibraryRoot, invalidateLibrary, lastLibraryRoot, loadLibrary, resolveLibraryRoot, UnsupportedLibraryError } from "./library.ts";
 import { addPrerequisiteFromUi, applyPlanFromUi, removeNodeFromUi, removePrerequisiteFromUi, searchTargets, undoPlanFromUi } from "./graph-edit.ts";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { randomBytes } from "node:crypto";
@@ -74,6 +74,7 @@ function jsonResponse(body: unknown, status = 200, head = false): Response {
 }
 
 function errorBody(error: unknown): { code: string; message: string; createPath?: string } {
+  if (error instanceof UnsupportedLibraryError) return { code: error.code, message: error.message };
   if (error instanceof RepositoryError) {
     const detail = error.detail as { kind?: string; createPath?: string } | undefined;
     /*
@@ -169,7 +170,7 @@ function missingFrom(error: unknown): { createPath: string } | undefined {
 export async function resolveRequestedRoot(
   ctx: ConnectionRegistrar,
   config: KnowledgeNetConfig,
-  options: { root?: string | null; sessionId?: string | null } = {},
+  options: { root?: string | null; sessionId?: string | null; exact?: boolean } = {},
 ): Promise<RootResolution> {
   const explicit = typeof options.root === "string" ? options.root.trim() : "";
   if (explicit !== "") {
@@ -457,11 +458,18 @@ export async function handleApiRequest(
     root?: unknown;
     title?: unknown;
     fromId?: unknown;
+    toId?: unknown;
     edgeId?: unknown;
     sessionId?: unknown;
     create?: unknown;
     description?: unknown;
     snippet?: unknown;
+    group?: unknown;
+    groupId?: unknown;
+    understood?: unknown;
+    parent?: unknown;
+    planId?: unknown;
+    itemIds?: unknown;
     nodeId?: unknown;
     conversationId?: unknown;
     questionId?: unknown;
@@ -601,7 +609,14 @@ export async function handleApiRequest(
       if (record.kind === "list-node-questions") {
         if (!nodeId && sessionId) {
           const library = await loadLibrary(resolved.root);
-          const nodes = library.snapshot.nodes.map(({ id, title }) => ({ id, title }));
+          const seen = new Set<string>();
+          const repeated = new Set<string>();
+          for (const { title } of library.snapshot.nodes) {
+            if (seen.has(title)) repeated.add(title);
+            seen.add(title);
+          }
+          const nodes = library.snapshot.nodes.map(({ id, title, relativePath }) =>
+            repeated.has(title) ? { id, title, relativePath } : { id, title });
           const ownerNodeId = conversationOwners(await readConversationIndex(resolved.root)).get(sessionId);
           return { status: 200, body: { ok: true, root: resolved.root, libraryId: library.manifest.libraryId, nodes, ownerNodeId } };
         }
@@ -775,24 +790,19 @@ export async function handleApiRequest(
     };
   }
 
-  /*
-   * 客户端把「已登记的知识库」同步过来（唯一权威来自「添加知识库」按钮的登记）。
-   */
+  // 独立建点由 v3 存储校验库格式和文件名，无需为每个标签扫描所有 Markdown。
   if (record.kind === "create-node") {
     const resolved = await resolveRequestedRoot(ctx, config, {
       root: typeof record.root === "string" ? record.root : undefined,
       sessionId: typeof record.sessionId === "string" ? record.sessionId : undefined,
     });
-    if (resolved.root === undefined) {
+    if (!resolved.root) {
       return { status: 200, body: { ok: false, error: { code: "library_unavailable", message: "找不到知识库" } } };
     }
     try {
-      const library = await loadLibrary(resolved.root, { refresh: true });
-      const created = await createNodeFromUi(
-        { library, snapshot: library.snapshot },
-        { title: typeof record.title === "string" ? record.title : "" },
-      );
-      if (created.ok === true) invalidateLibrary(resolved.root);
+      const root = resolved.root;
+      const created = await withLibraryWrite(root, () =>
+        createNodeFromUi(root, { title: typeof record.title === "string" ? record.title : "" }));
       return {
         status: 200,
         body: created.ok === true ? { ok: true, node: created.node } : { ok: false, error: created.error },
@@ -819,13 +829,13 @@ export async function handleApiRequest(
       root: typeof record.root === "string" ? record.root : undefined,
       sessionId: typeof record.sessionId === "string" ? record.sessionId : undefined,
     });
-    if (resolved.root === undefined) {
+    if (!resolved.root) {
       return { status: 200, body: { ok: false, error: { code: "library_unavailable", message: "找不到知识库" } } };
     }
     try {
-      const library = await loadLibrary(resolved.root, { refresh: record.kind !== "list-plans" });
-      const context = { library, snapshot: library.snapshot };
+      const root = resolved.root;
       if (record.kind === "list-plans") {
+        await loadLibrary(root);
         const plans = await listPlans(resolved.root);
         return {
           status: 200,
@@ -848,48 +858,52 @@ export async function handleApiRequest(
           },
         };
       }
-      const planId = typeof record.planId === "string" ? record.planId : "";
-      /*
-       * 「取消这提案」= **丢弃**（用户要求：弹窗只有两个出口 —— 添加节点 / 取消 ✓）。
-       * 删的是库自己的计划文件（`<库>/.knowledgenet/plans/<id>.json` ✓），不碰节点与关系 ✓。
-       */
-      if (record.kind === "discard-plan") {
-        const discarded = await discardPlan(resolved.root, planId);
+      return await withLibraryWrite(root, async () => {
+        const planId = typeof record.planId === "string" ? record.planId : "";
+        /*
+         * 「取消这提案」= **丢弃**（用户要求：弹窗只有两个出口 —— 添加节点 / 取消 ✓）。
+         * 删的是库自己的计划文件（`<库>/.knowledgenet/plans/<id>.json` ✓），不碰节点与关系 ✓。
+         */
+        if (record.kind === "discard-plan") {
+          const discarded = await discardPlan(root, planId);
+          return {
+            status: 200,
+            body: discarded
+              ? { ok: true, planId }
+              : { ok: false, error: { code: "discard_failed", message: "这份提案没能丢弃（可能已经落地，或文件不可写）" } },
+          };
+        }
+        const library = await loadLibrary(root, { refresh: true });
+        const context = { library, snapshot: library.snapshot };
+        if (record.kind === "apply-plan") {
+          const itemIds = Array.isArray(record.itemIds)
+            ? record.itemIds.filter((id): id is string => typeof id === "string")
+            : undefined;
+          const result = await applyPlanFromUi(context, root, { planId, itemIds });
+          if (result.ok === true) invalidateLibrary(root);
+          return {
+            status: 200,
+            body:
+              result.ok === true
+                ? {
+                    ok: true,
+                    planId,
+                    created: result.plan?.applied?.created.map(({ itemId, nodeId, title }) => ({ itemId, nodeId, title })) ?? [],
+                    reused: result.plan?.applied?.reused.map(({ itemId, nodeId, title }) => ({ itemId, nodeId, title })) ?? [],
+                    failed: result.plan?.applied?.failed ?? [],
+                  }
+                : { ok: false, error: result.error },
+          };
+        }
+        const undone = await undoPlanFromUi(context, root, { planId });
+        if (undone.ok === true) invalidateLibrary(root);
         return {
           status: 200,
-          body: discarded
-            ? { ok: true, planId }
-            : { ok: false, error: { code: "discard_failed", message: "这份提案没能丢弃（可能已经落地，或文件不可写）" } },
+          body: undone.ok === true
+            ? { ok: true, planId, undone: undone.undone ?? 0 }
+            : { ok: false, error: undone.error },
         };
-      }
-      if (record.kind === "apply-plan") {
-        const itemIds = Array.isArray(record.itemIds)
-          ? record.itemIds.filter((id): id is string => typeof id === "string")
-          : undefined;
-        const result = await applyPlanFromUi(context, resolved.root, { planId, itemIds });
-        if (result.ok === true) invalidateLibrary(resolved.root);
-        return {
-          status: 200,
-          body:
-            result.ok === true
-              ? {
-                  ok: true,
-                  planId,
-                  created: result.plan?.applied?.created ?? [],
-                  reused: result.plan?.applied?.reused ?? [],
-                  failed: result.plan?.applied?.failed ?? [],
-                }
-              : { ok: false, error: result.error },
-        };
-      }
-      const undone = await undoPlanFromUi(context, resolved.root, { planId });
-      if (undone.ok === true) invalidateLibrary(resolved.root);
-      return {
-        status: 200,
-        body: undone.ok === true
-          ? { ok: true, planId, undone: undone.undone ?? 0 }
-          : { ok: false, error: undone.error },
-      };
+      });
     } catch (error) {
       return {
         status: 200,
@@ -910,7 +924,7 @@ export async function handleApiRequest(
       root: typeof record.root === "string" ? record.root : undefined,
       sessionId: typeof record.sessionId === "string" ? record.sessionId : undefined,
     });
-    if (resolved.root === undefined) {
+    if (!resolved.root) {
       return { status: 200, body: { ok: false, error: { code: "library_unavailable", message: "找不到知识库" } } };
     }
     try {
@@ -936,7 +950,7 @@ export async function handleApiRequest(
       sessionId: typeof record.sessionId === "string" ? record.sessionId : undefined,
     });
     const rootMs = Date.now() - apiStarted;
-    if (resolved.root === undefined) {
+    if (!resolved.root) {
       return { status: 200, body: { ok: false, error: { code: "library_unavailable", message: "找不到知识库" } } };
     }
     /*
@@ -1085,31 +1099,31 @@ export async function handleApiRequest(
     }
   }
 
-  /*
-   * 「删除当前节点」：按库自己的语义**移除节点身份**
-   * （`.meta/knowledgenet` 移进 `<root>/.knowledgenet/trash/node-metadata/`，用户的文件夹与文件一个不动）。
-   */
+  // v3 删除会移除 Markdown 文件及其关系，必须在同一个库写队列内执行。
   if (record.kind === "remove-node") {
     const resolved = await resolveRequestedRoot(ctx, config, {
       root: typeof record.root === "string" ? record.root : undefined,
       sessionId: typeof record.sessionId === "string" ? record.sessionId : undefined,
     });
-    if (resolved.root === undefined) {
+    if (!resolved.root) {
       return { status: 200, body: { ok: false, error: { code: "library_unavailable", message: "找不到知识库" } } };
     }
     try {
-      const library = await loadLibrary(resolved.root, { refresh: true });
-      const result = await removeNodeFromUi(
-        { library, snapshot: library.snapshot },
-        {
-          nodeId: typeof record.nodeId === "string" ? record.nodeId : "",
-        },
-      );
-      if (result.ok === true) invalidateLibrary(resolved.root);
-      return {
-        status: 200,
-        body: result.ok === true ? { ok: true, removed: result.removed } : { ok: false, error: result.error },
-      };
+      const root = resolved.root;
+      return await withLibraryWrite(root, async () => {
+        const library = await loadLibrary(root, { refresh: true });
+        const result = await removeNodeFromUi(
+          { library, snapshot: library.snapshot },
+          {
+            nodeId: typeof record.nodeId === "string" ? record.nodeId : "",
+          },
+        );
+        if (result.ok === true) invalidateLibrary(root);
+        return {
+          status: 200,
+          body: result.ok === true ? { ok: true, removed: result.removed } : { ok: false, error: result.error },
+        };
+      });
     } catch (error) {
       return {
         status: 200,
@@ -1125,7 +1139,7 @@ export async function handleApiRequest(
       root: typeof record.root === "string" ? record.root : undefined,
       sessionId: typeof record.sessionId === "string" ? record.sessionId : undefined,
     });
-    if (resolved.root === undefined) {
+    if (!resolved.root) {
       return {
         status: 200,
         body: { ok: false, error: { code: resolved.sessionUnknown ? "session_unknown" : "library_unavailable", message: "找不到知识库" } },
@@ -1146,6 +1160,7 @@ export async function handleApiRequest(
       const edit = record.kind === "add-prerequisite"
         ? await addPrerequisiteFromUi(context, root, {
           fromId: typeof record.fromId === "string" ? record.fromId : "",
+          toId: record.toId === undefined ? undefined : typeof record.toId === "string" ? record.toId : "",
           title: typeof record.title === "string" ? record.title : "",
           create: record.create === true,
           description: typeof record.description === "string" ? record.description : undefined,
@@ -1158,7 +1173,11 @@ export async function handleApiRequest(
         });
       if (edit.ok) return { status: 200, body: { ok: true, added: edit.added, removed: edit.removed } };
       return { status: 200, body: { ok: false, error: edit.error ?? { code: "write_failed", message: "写入失败" } } };
-    });
+    }).catch((failure: unknown) => ({
+      status: 200, body: { ok: false, error: {
+        code: "write_failed", message: failure instanceof Error ? failure.message : String(failure),
+      } },
+    }));
   }
 
   /*

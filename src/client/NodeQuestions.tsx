@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
 import type {
   NodeQuestion, NodeQuestionList, NoteQuestionSource, QuestionGroup, QuestionGroupSource, QuestionSource,
 } from "../shared/node-questions.ts";
@@ -30,7 +30,10 @@ export function NodeQuestions(props: {
   root?: string;
   target?: DocumentTarget;
   graph?: GraphSnapshot;
-  draft?: NoteQuestionDraft | null;
+  draft: NoteQuestionDraft | null;
+  onDraftChange: Dispatch<SetStateAction<NoteQuestionDraft | null>>;
+  onClose(): void;
+  onBusyChange(busy: boolean): void;
   fetcher?: FetchLike;
   t?: unknown;
   onLocate(item: NodeQuestion & { source: QuestionSource }, signal: AbortSignal): void | Promise<void>;
@@ -40,7 +43,9 @@ export function NodeQuestions(props: {
 }): ReactNode {
   const t = useMemo(() => makeTranslator(props.t, QUESTION_ZH), [props.t]);
   const [list, setList] = useState<NodeQuestionList>(EMPTY);
-  const [draft, setDraft] = useState<NoteQuestionDraft | null>(props.draft ?? null);
+  const { draft, onDraftChange: setDraft } = props;
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -53,7 +58,7 @@ export function NodeQuestions(props: {
   const scope = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement | null>(null);
   const addButton = useRef<HTMLButtonElement | null>(null);
-  const appliedDraft = useRef(props.draft?.id);
+  const reloadAfterWrite = useRef(false);
   const nodeId = props.nodeId;
   const { target, fetcher, root } = props;
 
@@ -65,20 +70,21 @@ export function NodeQuestions(props: {
   useEffect(() => {
     const abort = new AbortController();
     const request = ++revision.current;
+    setLoadError("");
+    setLoading(true);
     void postQuestion<NodeQuestionList>(target, { kind: "list-node-questions", nodeId }, fetcher, abort.signal)
       .then((result) => { if (!abort.signal.aborted && revision.current === request) setList(result); })
       .catch((failure: Error) => {
-        if (!abort.signal.aborted && revision.current === request) setError(failure.message);
+        if (!abort.signal.aborted && revision.current === request) setLoadError(failure.message);
+      }).finally(() => {
+        if (!abort.signal.aborted && revision.current === request) setLoading(false);
       });
     return () => abort.abort();
   }, [nodeId, target, fetcher, refresh]);
-  useEffect(() => root ? watchQuestions(root, nodeId, () => setRefresh((value) => value + 1)) : undefined, [root, nodeId]);
-  useEffect(() => {
-    if (props.draft && appliedDraft.current !== props.draft.id) {
-      appliedDraft.current = props.draft.id;
-      setDraft(props.draft);
-    }
-  }, [props.draft]);
+  useEffect(() => root ? watchQuestions(root, nodeId, () => {
+    if (inFlight.current) reloadAfterWrite.current = true;
+    else setRefresh((value) => value + 1);
+  }) : undefined, [root, nodeId]);
   useEffect(() => { if (draft) input.current?.focus(); }, [draft?.id]);
 
   async function run(action: (signal: AbortSignal) => Promise<void>): Promise<void> {
@@ -86,18 +92,31 @@ export function NodeQuestions(props: {
     if (inFlight.current || !signal || signal.aborted) return;
     inFlight.current = true;
     setBusy(true);
+    props.onBusyChange(true);
     setError("");
     try { await action(signal); }
     catch (failure) {
       if (!signal.aborted) setError(failure instanceof Error ? failure.message : t("questionUnavailable"));
     }
-    finally { inFlight.current = false; if (!signal.aborted) setBusy(false); }
+    finally {
+      inFlight.current = false;
+      if (!signal.aborted) {
+        setBusy(false);
+        props.onBusyChange(false);
+        if (reloadAfterWrite.current) {
+          reloadAfterWrite.current = false;
+          setRefresh((value) => value + 1);
+        }
+      }
+    }
   }
 
   async function update(request: Parameters<typeof postQuestion>[1], signal: AbortSignal): Promise<NodeQuestionList> {
-    ++revision.current;
     const result = await postQuestion<NodeQuestionList>(target, request, fetcher, signal);
     signal.throwIfAborted();
+    ++revision.current;
+    setLoading(false);
+    setLoadError("");
     setList(result);
     return result;
   }
@@ -125,16 +144,26 @@ export function NodeQuestions(props: {
     void run((signal) => update({ kind: "delete-node-question-group", nodeId, groupId: group.id }, signal).then(() => undefined));
   }
 
-  const prerequisites = new Set(props.graph?.edges.filter((edge) => edge.fromId === nodeId && edge.relationType === "prerequisite").map((edge) => edge.toId));
-  const linkedTitles = new Set(props.graph?.nodes.filter((node) => prerequisites.has(node.id))
-    .flatMap((node) => [node.title, ...node.aliases]).map(searchKey));
-  /** 按一级分组 ✓；一级按存储顺序（新的在前 ✓），组内按存储顺序 ✓ */
-  const grouped = list.groups.map((group) => ({
-    group,
-    items: list.questions.filter((item) => item.groupId === group.id),
-  }));
-  const groupedIds = new Set(list.groups.map((group) => group.id));
-  const ungrouped = list.questions.filter((item) => item.groupId === undefined || !groupedIds.has(item.groupId));
+  const linkedTitles = useMemo(() => {
+    const prerequisites = new Set(props.graph?.edges.filter((edge) => edge.fromId === nodeId && edge.relationType === "prerequisite").map((edge) => edge.toId));
+    return new Set(props.graph?.nodes.filter((node) => prerequisites.has(node.id))
+      .flatMap((node) => [node.title, ...(node.aliases ?? [])]).map(searchKey));
+  }, [nodeId, props.graph]);
+  // 一次遍历保留原始顺序。旧数据和缺失分组的条目仍可在“未分组”里找到。
+  const { grouped, ungrouped } = useMemo(() => {
+    const buckets = new Map<string, NodeQuestion[]>();
+    const grouped = list.groups.map(group => {
+      const items: NodeQuestion[] = [];
+      buckets.set(group.id, items);
+      return { group, items };
+    });
+    const ungrouped: NodeQuestion[] = [];
+    for (const item of list.questions) {
+      const bucket = item.groupId ? buckets.get(item.groupId) : undefined;
+      (bucket ?? ungrouped).push(item);
+    }
+    return { grouped, ungrouped };
+  }, [list]);
   const toggleCollapsed = (id: string): void => {
     setCollapsed((current) => {
       const next = new Set(current);
@@ -163,10 +192,24 @@ export function NodeQuestions(props: {
     />
   );
 
-  return <section className="kn-questions" id={props.id} aria-label={t("questions")}>
+  return <section className="kn-questions" id={props.id} aria-label={t("questions")} aria-busy={loading || busy}
+    onKeyDown={(event) => {
+      if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 || event.key !== "Escape"
+        || pendingDelete || event.currentTarget.querySelector(":popover-open")) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (busy) return;
+      if (draft && (event.target as Element).closest("form")) {
+        setDraft(null);
+        addButton.current?.focus();
+      } else props.onClose();
+    }}>
     <div className="kn-questions-head">
       <strong>{t("questions")}</strong>
-      <button type="button" ref={addButton} disabled={busy} onClick={() => setDraft({ id: crypto.randomUUID(), title: "", groupTitle: props.nodeTitle })}>{t("questionNew")}</button>
+      <button type="button" ref={addButton} disabled={busy} onClick={() => {
+        if (draft) input.current?.focus();
+        else setDraft({ id: crypto.randomUUID(), title: "", groupTitle: props.nodeTitle });
+      }}>{t("questionNew")}</button>
       <small>{t("questionHelp")}</small>
     </div>
     {draft ? <form className="kn-question-form" onSubmit={(event) => {
@@ -174,14 +217,16 @@ export function NodeQuestions(props: {
       if (!draft.title.trim()) return;
       const groupTitle = (draft.groupTitle ?? props.nodeTitle).trim().slice(0, 120);
       void run(async (signal) => {
-        await update({
+        const result = await update({
           kind: "add-node-question", nodeId, questionId: draft.id, title: draft.title.trim(),
           ...(draft.source ? { source: draft.source } : {}),
           /* 一级 = 这篇笔记 ✓（手记 / 从笔记划词两种入口都归到当前笔记 ✓） */
           group: { title: groupTitle, source: { kind: "note", nodeId } },
         }, signal);
+        const groupId = result.questions.find(item => item.id === draft.id)?.groupId;
+        if (groupId && collapsed.has(groupId)) toggleCollapsed(groupId);
         setDraft((current) => current?.id === draft.id ? null : current);
-        addButton.current?.focus();
+        requestAnimationFrame(() => addButton.current?.focus());
       });
     }}>
       {draft.source ? <small>{props.nodeTitle} · {t(questionSourceLabel(draft.source))}</small> : null}
@@ -195,10 +240,12 @@ export function NodeQuestions(props: {
         <button type="submit" disabled={busy || !draft.title.trim()}>{t("questionAdd")}</button>
       </div>
     </form> : null}
-    {error ? <div className="kn-question-error" role="alert">{error} {list.questions.length === 0 && !draft
-      ? <button type="button" onClick={() => { setError(""); setRefresh((value) => value + 1); }}>{t("questionRetry")}</button> : null}</div> : null}
+    {error ? <div className="kn-question-error" role="alert">{error}</div> : null}
+    {loadError ? <div className="kn-question-error" role="alert">{loadError}
+      <button type="button" disabled={busy} onClick={() => setRefresh((value) => value + 1)}>{t("questionRetry")}</button>
+    </div> : null}
     {grouped.length === 0 && ungrouped.length === 0 ? (
-      <p>{t("questionEmpty")}</p>
+      loadError ? null : <p role="status">{t(loading ? "questionLoading" : "questionEmpty")}</p>
     ) : (
       <>
         {grouped.map(({ group, items }) => {
@@ -207,7 +254,8 @@ export function NodeQuestions(props: {
           const isCollapsed = collapsed.has(group.id);
           const nudge = items.length > 0 && done === items.length && !group.processed;
           return <div className="kn-question-group" key={group.id}>
-            <div className="kn-question-group-head" data-processed={group.processed ? "true" : "false"}>
+            <div className="kn-question-group-head" data-processed={group.processed ? "true" : "false"}
+              data-complete={items.length > 0 && done === items.length}>
               <button type="button" className="kn-question-group-toggle" aria-expanded={!isCollapsed} disabled={busy}
                 aria-label={isCollapsed ? t("questionGroupExpand", { title }) : t("questionGroupCollapse", { title })}
                 onClick={() => toggleCollapsed(group.id)}>
@@ -244,7 +292,7 @@ export function NodeQuestions(props: {
         </div> : null}
       </>
     )}
-    {pendingDelete === null ? null : <ConfirmDialog
+    {pendingDelete === null ? null : <ConfirmDialog destructive
       title={t("questionGroupDeleteTitle")}
       message={t("questionGroupDeleteMessage", {
         title: pendingDelete.title === "" ? t("questionTurnUntitled") : pendingDelete.title,
@@ -273,7 +321,7 @@ function GroupActions({ t, group, busy, count, onLocate, onDelete }: {
   return <>
     <button type="button" className="kn-question-actions kn-question-group-actions" {...{ popovertarget: id }}
       aria-label={t("questionGroupActions", { title })} disabled={busy}>
-      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeLinecap="round" /></svg>
+      <MoreIcon />
     </button>
     <div id={id} {...{ popover: "auto" }} className="kn-question-menu" role="group" aria-label={t("questionGroupActions", { title })}>
       <button type="button" disabled={busy}
@@ -282,6 +330,12 @@ function GroupActions({ t, group, busy, count, onLocate, onDelete }: {
         onClick={(event) => choose(onDelete, event.currentTarget.closest(".kn-question-menu"))}>{t("questionGroupDelete", { count })}</button>
     </div>
   </>;
+}
+
+function MoreIcon(): ReactNode {
+  return <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+    <circle cx="3" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="13" cy="8" r="1.25" />
+  </svg>;
 }
 
 function QuestionRow({ item, busy, linked, t, onToggle, onLocate, onPromote, onDelete }: {
@@ -296,7 +350,7 @@ function QuestionRow({ item, busy, linked, t, onToggle, onLocate, onPromote, onD
     <label><input type="checkbox" aria-label={t("questionProcessed", { title: item.title })} checked={item.processed} disabled={busy}
       onChange={(event) => onToggle(event.target.checked)} /><span>{item.title}</span></label>
     <button type="button" className="kn-question-actions" {...{ popovertarget: id }} aria-label={t("questionActions", { title: item.title })} disabled={busy}>
-      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4" fill="none" stroke="currentColor" strokeLinecap="round" /></svg>
+      <MoreIcon />
     </button>
     <div ref={menu} id={id} {...{ popover: "auto" }} className="kn-question-menu" role="group" aria-label={t("questionActions", { title: item.title })}>
       <button type="button" disabled={!item.source || busy} onClick={() => choose(onLocate)}>

@@ -20,7 +20,7 @@ import { copyQuestionIdentity } from "../node-question-file.ts";
  * 本模块刻意保持"轻"：只依赖 node:fs/node:path/node:crypto 与同层的 frontmatter/ulid ✓，
  * 这样测试可以直接 import，不受打包产物影响 ✓。
  */
-import { mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 
 import { composeDocument, contentHash, emptyMeta, fileNameFromTitle, parseDocument, type FrontMatter } from "./frontmatter.ts";
@@ -87,8 +87,13 @@ async function writeAtomic(target: string, text: string): Promise<void> {
    */
   const unique = `${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   const tmp = `${target}.tmp-${unique}`;
-  await writeFile(tmp, text, "utf8");
-  await rename(tmp, target);
+  try {
+    await writeFile(tmp, text, "utf8");
+    await rename(tmp, target);
+  } catch (error) {
+    await unlink(tmp).catch(() => undefined);
+    throw error;
+  }
 }
 
 /**
@@ -108,7 +113,7 @@ const writeQueues = new Map<string, Promise<unknown>>();
  * @returns 任务结果 ✓。
  */
 export async function withLibraryWrite<T>(root: string, task: () => Promise<T>): Promise<T> {
-  const key = resolve(root);
+  const key = process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
   const previous = writeQueues.get(key) ?? Promise.resolve();
   /* 前一个任务失败也不能卡住后面的 ✓ */
   const run = previous.then(task, task);
@@ -165,8 +170,8 @@ export async function readLibrary(root: string, options: { withNotes?: boolean }
   let names: string[] = [];
   try {
     names = (await readdir(nodesDir)).filter((name: string) => name.toLowerCase().endsWith(".md"));
-  } catch {
-    names = [];
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
   /*
@@ -213,15 +218,15 @@ export async function readLibrary(root: string, options: { withNotes?: boolean }
     });
   }
 
-  const graph = await readJson<{ revision?: number; edges?: V3Edge[] }>(join(base, V3_GRAPH_FILE));
+  const graph = await readGraph(base);
   return {
     root: base,
     libraryId: typeof manifest.libraryId === "string" ? manifest.libraryId : "",
     title: typeof manifest.title === "string" ? manifest.title : "",
     createdAt: typeof manifest.createdAt === "string" ? manifest.createdAt : "",
     nodes,
-    edges: Array.isArray(graph?.edges) ? graph.edges : [],
-    graphRevision: typeof graph?.revision === "number" ? graph.revision : 0,
+    edges: graph.edges,
+    graphRevision: graph.revision,
   };
 }
 
@@ -598,12 +603,15 @@ export async function checkLibraryFormat(root: string): Promise<LibraryFormatChe
     return {
       ok: false,
       code: "unsupported_format",
-      message: `这个知识库是老格式（formatVersion=${formatVersion}），当前版本只支持新格式：`
-        + `一节点一个 markdown（library.json 里 formatVersion: ${V3_FORMAT_VERSION}）。`
-        + `请把 ${base} 整个删掉，然后在面板里点「知识库图谱」重新创建。`,
+      message: unsupportedLibraryMessage(base, formatVersion),
     };
   }
   return { ok: false, code: "unsupported_format", message: `${V3_LIBRARY_FILE} 里没有 formatVersion：${base}` };
+}
+
+/** 旧版或高版本库可能包含唯一一份笔记，保留原目录。 */
+export function unsupportedLibraryMessage(base: string, version: number): string {
+  return `当前插件支持 v${V3_FORMAT_VERSION}，${base} 使用 v${version}。请保留原库，用兼容版本打开，或在空工作区创建新库。`;
 }
 
 /**
@@ -619,6 +627,12 @@ export async function createLibrary(
   now: number = Date.now(),
 ): Promise<V3Result<{ root: string; libraryId: string; title: string }>> {
   const base = assertRoot(root);
+  return withLibraryWrite(base, () => initializeLibrary(base, title, now));
+}
+
+async function initializeLibrary(
+  base: string, title: string | undefined, now: number,
+): Promise<V3Result<{ root: string; libraryId: string; title: string }>> {
   if (await exists(join(base, V3_LIBRARY_FILE))) {
     return { ok: false, code: "already_library", message: `这里已经有 library.json 了：${base}` };
   }
@@ -651,35 +665,55 @@ export async function createLibrary(
 
   const libraryId = ulid(now);
   const libraryTitle = typeof title === "string" && title.trim() !== "" ? title.trim() : base.split(/[\\/]/).pop() ?? "知识库";
-  await mkdir(join(base, V3_NODES_DIR), { recursive: true });
-  await writeAtomic(
-    join(base, V3_LIBRARY_FILE),
-    `${JSON.stringify(
-      {
-        format: "knowledgenet-library",
-        formatVersion: V3_FORMAT_VERSION,
-        libraryId,
-        title: libraryTitle,
-        createdAt: stamp(now),
-        storage: "single-file-markdown",
-      },
-      null,
-      2,
-    )}\n`,
-  );
-  await writeAtomic(join(base, V3_GRAPH_FILE), `${JSON.stringify({ formatVersion: V3_FORMAT_VERSION, revision: 1, edges: [] }, null, 2)}\n`);
+  try {
+    // 恢复中断的初始化时不覆盖已有关系。最后才发布清单，让读者只看到就绪的库。
+    if (entries.includes(V3_GRAPH_FILE)) await readGraph(base);
+    else await writeFile(join(base, V3_GRAPH_FILE),
+      JSON.stringify({ formatVersion: V3_FORMAT_VERSION, revision: 1, edges: [] }, null, 2) + "\n", { flag: "wx" });
+    await mkdir(join(base, V3_NODES_DIR), { recursive: true });
+    const manifest = {
+      format: "knowledgenet-library", formatVersion: V3_FORMAT_VERSION,
+      libraryId, title: libraryTitle, createdAt: stamp(now), storage: "single-file-markdown",
+    };
+    await writeAtomic(join(base, V3_LIBRARY_FILE), JSON.stringify(manifest, null, 2) + "\n");
+  } catch (error) {
+    return { ok: false, code: "write_failed", message: error instanceof Error ? error.message : String(error) };
+  }
   return { ok: true, root: base, libraryId, title: libraryTitle };
 }
 
-/** 在 `Nodes/` 下为标题挑一个不冲突的文件名（`标题.md` → `标题-2.md` → …） */
-async function pickFileName(base: string, title: string): Promise<string> {
+/** 在完整内容写好后独占发布文件。不能先检查路径再 rename，两个并发请求会互相覆盖。 */
+async function createNoteFile(base: string, title: string, text: string): Promise<string> {
   const stem = fileNameFromTitle(title);
   const nodesDir = join(base, V3_NODES_DIR);
-  for (let n = 1; n < 1000; n += 1) {
-    const candidate = n === 1 ? `${stem}.md` : `${stem}-${n}.md`;
-    if (!(await exists(join(nodesDir, candidate)))) return candidate;
+  await mkdir(nodesDir, { recursive: true });
+  const tmp = join(nodesDir, `.kn-${ulid(Date.now())}.tmp`);
+  const file = await open(tmp, "wx");
+  let canLink = true;
+  try {
+    try { await file.writeFile(text); }
+    finally { await file.close(); }
+    for (let n = 1; ; n += 1) {
+      const name = n === 1 ? `${stem}.md` : `${stem}-${n}.md`;
+      const target = join(nodesDir, name);
+      try {
+        if (canLink) {
+          try { await link(tmp, target); }
+          catch (error) {
+            // FAT / 部分同步盘不支持硬链接，仍然要求独占创建。
+            if (!["EPERM", "ENOSYS", "ENOTSUP", "EOPNOTSUPP", "EXDEV"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+            canLink = false;
+          }
+        }
+        if (!canLink) await writeFile(target, text, { flag: "wx" });
+        return `${V3_NODES_DIR}/${name}`;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+  } finally {
+    await unlink(tmp).catch(() => undefined);
   }
-  return `${stem}-${Date.now()}.md`;
 }
 
 /**
@@ -695,23 +729,21 @@ export async function createNode(
   now: number = Date.now(),
 ): Promise<V3Result<{ node: V3Node }>> {
   const base = assertRoot(root);
-  if ((await readLibrary(base)) === undefined) {
-    return { ok: false, code: "not_library", message: `这里还不是 v3 知识库：${base}` };
-  }
+  // 独立建点只依赖清单及文件名的独占创建，避免批量操作时逐条重读全部正文。
+  const format = await checkLibraryFormat(base);
+  if (!format.ok) return { ok: false, code: "not_library", message: format.message };
   const title = input.title.trim();
   if (title === "") return { ok: false, code: "title_required", message: "节点标题不能为空" };
   if (title.length > 120) return { ok: false, code: "title_too_long", message: "节点标题过长（上限 120 字）" };
 
   const id = ulid(now);
-  const fileName = await pickFileName(base, title);
   const meta: FrontMatter = {
     ...emptyMeta(stamp(now), id, title),
     ...(input.status !== undefined && input.status !== "" ? { status: input.status } : {}),
     ...(input.aliases !== undefined ? { aliases: input.aliases } : {}),
   };
   const text = composeDocument(meta, input.note ?? "");
-  const relativePath = `${V3_NODES_DIR}/${fileName}`;
-  await writeAtomic(join(base, relativePath), text);
+  const relativePath = await createNoteFile(base, title, text);
   /* 新节点立刻进索引 ✓（不然下一次读它要先扫全库 ✗） */
   updateNodeIndexEntry(base, { id, relativePath });
 
@@ -839,7 +871,7 @@ async function writeNoteLocked(
    * 两者之间被外部改过就会漏判 ✗。这里用刚读到内容再比一次：
    * 不一致 ⇒ 同样按冲突拒绝，绝不覆盖 ✗（只在真的被并发改过时才会命中 ✓）。
    */
-  if (typeof input.expectedHash === "string" && input.expectedHash !== "" && contentHash(current) !== input.expectedHash) {
+  if (contentHash(current) !== node.hash) {
     return {
       ok: false,
       code: "conflict",
@@ -848,8 +880,8 @@ async function writeNoteLocked(
     };
   }
   const parsed = parseDocument(current);
-  // 原本没有 front-matter（用户手工新建的 md）⇒ 这里顺手固化一个正式 ULID 身份
-  const id = isUlid(parsed.meta.id) ? parsed.meta.id : node.id.startsWith("adopted-") ? ulid(now) : parsed.meta.id;
+  // 复制来的笔记也可能带合法但重复的 ULID，扫描时分配的身份才是准绳。
+  const id = node.id.startsWith("adopted-") ? ulid(now) : node.id;
   const meta: FrontMatter = {
     ...parsed.meta,
     id,
@@ -861,11 +893,18 @@ async function writeNoteLocked(
   };
   const text = composeDocument(meta, input.text);
   if (id !== node.id) {
+    const graph = await readGraph(base);
     await copyUnderstandingIdentity(base, node.id, id);
     await copyConversationIdentity(base, node.id, id);
     await copyQuestionIdentity(base, node.id, id);
+    const edges = graph.edges.map(edge => edge.fromId === node.id || edge.toId === node.id
+      ? { ...edge, fromId: edge.fromId === node.id ? id : edge.fromId, toId: edge.toId === node.id ? id : edge.toId }
+      : edge);
+    await commitNodeAndGraph(base, graph, edges, () => writeAtomic(abs, text));
+    invalidateNodeIndex(base, node.id);
+  } else {
+    await writeAtomic(abs, text);
   }
-  await writeAtomic(abs, text);
   /*
    * 返回的正文用**磁盘上那份**（= 规范化后的正文 ✓），不是原始 `input.text` ✗：
    * `composeDocument` 会去掉正文前导空行与尾部空白，若回带原文，
@@ -891,13 +930,46 @@ async function writeNoteLocked(
   };
 }
 
-/** 读 graph.json（缺文件时给一个空图） */
-async function readGraph(base: string): Promise<{ revision: number; edges: V3Edge[] }> {
-  const graph = await readJson<{ revision?: number; edges?: V3Edge[] }>(join(base, V3_GRAPH_FILE));
-  return {
-    revision: typeof graph?.revision === "number" ? graph.revision : 0,
-    edges: Array.isArray(graph?.edges) ? graph.edges : [],
-  };
+type GraphFile = { formatVersion?: number; revision: number; edges: V3Edge[] };
+
+/** 只有文件不存在时才视为空图。损坏、无权读取或格式不兼容时必须保留原文件。 */
+async function readGraph(base: string): Promise<GraphFile> {
+  let text: string;
+  try { text = await readFile(join(base, V3_GRAPH_FILE), "utf8"); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { revision: 0, edges: [] };
+    throw error;
+  }
+  let graph: GraphFile;
+  try { graph = JSON.parse(text.replace(/^\uFEFF/, "")); }
+  catch { throw new Error("graph.json 无法解析，请检查文件内容"); }
+  if (!Array.isArray(graph?.edges) || (graph.formatVersion !== undefined && graph.formatVersion !== V3_FORMAT_VERSION)
+    || (graph.revision !== undefined && !Number.isSafeInteger(graph.revision))
+    || graph.edges.some(edge => typeof edge?.id !== "string" || typeof edge.fromId !== "string" || typeof edge.toId !== "string")) {
+    throw new Error("graph.json 的格式或版本不正确，已停止读写关系");
+  }
+  return { ...graph, revision: graph.revision ?? 0 };
+}
+
+function writeGraph(base: string, graph: GraphFile): Promise<void> {
+  return writeAtomic(join(base, V3_GRAPH_FILE), JSON.stringify({ formatVersion: V3_FORMAT_VERSION, ...graph }, null, 2) + "\n");
+}
+
+/** 在库写队列内执行。关系写入失败时保留原笔记，笔记操作失败时恢复关系。 */
+async function commitNodeAndGraph(
+  base: string, graph: GraphFile, edges: V3Edge[], commit: () => Promise<void>,
+): Promise<void> {
+  if (edges.length === graph.edges.length && edges.every((edge, index) => edge === graph.edges[index])) return commit();
+  const next = { ...graph, revision: graph.revision + 1, edges };
+  await writeGraph(base, next);
+  try { await commit(); }
+  catch (error) {
+    // 外部程序若已另行修改，不能拿旧快照覆盖。
+    if (JSON.stringify(await readGraph(base)) === JSON.stringify({ formatVersion: V3_FORMAT_VERSION, ...next })) {
+      await writeGraph(base, graph);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -927,16 +999,20 @@ export async function addEdge(
 
   // 成环检测：若 to 已经（可达地）依赖 from，就拒绝
   const reachable = (start: string, target: string): boolean => {
+    const outgoing = new Map<string, string[]>();
+    for (const edge of graph.edges) {
+      const dest = outgoing.get(edge.fromId);
+      if (dest) dest.push(edge.toId);
+      else outgoing.set(edge.fromId, [edge.toId]);
+    }
     const seen = new Set<string>([start]);
     const queue = [start];
-    while (queue.length > 0) {
-      const current = queue.shift() as string;
-      for (const edge of graph.edges) {
-        if (edge.fromId !== current) continue;
-        if (edge.toId === target) return true;
-        if (!seen.has(edge.toId)) {
-          seen.add(edge.toId);
-          queue.push(edge.toId);
+    for (let cursor = 0; cursor < queue.length; cursor++) {
+      for (const next of outgoing.get(queue[cursor]!) ?? []) {
+        if (next === target) return true;
+        if (!seen.has(next)) {
+          seen.add(next);
+          queue.push(next);
         }
       }
     }
@@ -952,10 +1028,7 @@ export async function addEdge(
     ...(input.description !== undefined && input.description !== "" ? { description: input.description } : {}),
     ...(input.source !== undefined ? { source: input.source } : {}),
   };
-  await writeAtomic(
-    join(base, V3_GRAPH_FILE),
-    `${JSON.stringify({ formatVersion: V3_FORMAT_VERSION, revision: graph.revision + 1, edges: [...graph.edges, edge] }, null, 2)}\n`,
-  );
+  await writeGraph(base, { ...graph, revision: graph.revision + 1, edges: [...graph.edges, edge] });
   return { ok: true, edge, created: true };
 }
 
@@ -971,10 +1044,7 @@ export async function removeEdge(root: string, edgeId: string): Promise<V3Result
   const edge = graph.edges.find((item) => item.id === edgeId);
   if (edge === undefined) return { ok: false, code: "edge_missing", message: "没有找到这条关系" };
   const edges = graph.edges.filter((item) => item.id !== edgeId);
-  await writeAtomic(
-    join(base, V3_GRAPH_FILE),
-    `${JSON.stringify({ formatVersion: V3_FORMAT_VERSION, revision: graph.revision + 1, edges }, null, 2)}\n`,
-  );
+  await writeGraph(base, { ...graph, revision: graph.revision + 1, edges });
   return { ok: true, removed: edge };
 }
 
@@ -991,7 +1061,7 @@ export async function removeEdge(root: string, edgeId: string): Promise<V3Result
  */
 export async function removeNode(
   root: string,
-  input: { id: string },
+  input: { id: string; expectedHash?: string },
 ): Promise<V3Result<{ id: string; title: string }>> {
   const base = assertRoot(root);
   const library = await readLibrary(base, { withNotes: false });
@@ -1000,19 +1070,15 @@ export async function removeNode(
   if (node === undefined) return { ok: false, code: "node_missing", message: "没有找到这个知识点" };
 
   const abs = join(base, node.relativePath);
-  await unlink(abs).catch(() => undefined);
-  /* 删掉后把这条记录从索引里摘掉 ✓（不然下次读它要等重扫 ✗） */
-  invalidateNodeIndex(base, node.id);
-
   const graph = await readGraph(base);
   const edges = graph.edges.filter((edge) => edge.fromId !== node.id && edge.toId !== node.id);
-  if (edges.length !== graph.edges.length) {
-    await writeAtomic(
-      join(base, V3_GRAPH_FILE),
-      `${JSON.stringify({ formatVersion: V3_FORMAT_VERSION, revision: graph.revision + 1, edges }, null, 2)}\n`,
-    );
-  }
-
+  await commitNodeAndGraph(base, graph, edges, async () => {
+    if (contentHash(await readFile(abs, "utf8")) !== (input.expectedHash ?? node.hash)) {
+      throw new Error("笔记已更改，已取消删除");
+    }
+    await unlink(abs);
+  });
+  invalidateNodeIndex(base, node.id);
   return { ok: true, id: node.id, title: node.title };
 }
 

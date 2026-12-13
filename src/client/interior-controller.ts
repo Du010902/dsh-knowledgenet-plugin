@@ -274,7 +274,10 @@ export class InteriorNavigation {
    */
   private seedState(initial: CameraState): InteriorState {
     const carried = (initial as CameraWithState)[STATE_KEY];
-    if (carried !== undefined && Array.isArray(carried.center) && Array.isArray(carried.eye)) {
+    if (carried && Array.isArray(carried.center) && carried.center.length === 3 && carried.center.every(Number.isFinite)
+      && Array.isArray(carried.eye) && carried.eye.length === 3 && carried.eye.every(Number.isFinite)
+      && Array.isArray(carried.view) && carried.view.length === 4 && carried.view.every(Number.isFinite)
+      && Array.isArray(carried.scene) && carried.scene.length === 4 && carried.scene.every(Number.isFinite)) {
       /*
        * **"球心已冻结"也要一起恢复**（文档 P1）：
        * 恢复完整状态却把 `userInteracted` 留在 false，会让随后的 fitAll 把
@@ -282,10 +285,10 @@ export class InteriorNavigation {
        */
       this.userInteracted = carried.frozen === true;
       return {
-        center: [...carried.center],
-        eye: [...carried.eye],
-        view: [...carried.view],
-        scene: [...carried.scene],
+        center: [carried.center[0], carried.center[1], carried.center[2]],
+        eye: [carried.eye[0], carried.eye[1], carried.eye[2]],
+        view: [carried.view[0], carried.view[1], carried.view[2], carried.view[3]],
+        scene: [carried.scene[0], carried.scene[1], carried.scene[2], carried.scene[3]],
         radius: Number.isFinite(carried.radius) && carried.radius > 0 ? carried.radius : 20,
       };
     }
@@ -904,7 +907,7 @@ export class InteriorNavigation {
   private aimTarget(target: Vec3, distance: number): { eye: Vec3; view: Quat } {
     const draft = this.draftState();
     aimAt(draft, target, distance);
-    return { eye: draft.eye, view: draft.view };
+    return { eye: [...draft.eye], view: draft.view };
   }
 
   /** 在**临时副本**上算出"适应窗口"的位姿（不碰真实状态 ✓） */
@@ -913,7 +916,7 @@ export class InteriorNavigation {
     fitSphere(draft, radius, distance);
     /* 平面模式：取景也必须保持正面姿态（fitSphere 只沿"当前机位方向"退到球外 ✓） */
     if (this.flat) this.faceFront(draft, Math.max(1, distance));
-    return { eye: draft.eye, view: draft.view };
+    return { eye: [...draft.eye], view: draft.view };
   }
 
   /** 复制一份状态用于试算 ✓ */

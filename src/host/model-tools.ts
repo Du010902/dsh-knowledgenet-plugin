@@ -226,7 +226,7 @@ export function createModelTools(config: KnowledgeNetConfig, state = new Learnin
            * 并用**那个视图自己的库根**去找节点 ✓（否则会去错误的库里找 ⇒ not_found ⇒ 又被当成"没有焦点" ✗）。
            */
           const exact = sessionId ? state.focus(sessionId, root) : undefined;
-          const ui = exact ?? (sessionId ? state.focusAny(sessionId) : undefined);
+          const ui = exact ? { ...exact, root } : sessionId ? state.focusAny(sessionId) : undefined;
           const uiRoot = exact ? root : ui?.root;
           const entry = sessionId ? state.entry(sessionId, root, session) : undefined;
           const history = learningFocusOf(session) ?? currentIdOf(session);

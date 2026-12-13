@@ -44,7 +44,9 @@ describe("划词添加前置：三条回归的守门", () => {
   it("命中相近候选时走 resolveCandidate（不再用旧闭包标题重发）", () => {
     assert.ok(code.includes("resolveCandidate("), "候选决定必须走 resolveCandidate");
     assert.equal(code.includes("joinSnippets(snippets)"), false, "不得再拿空的 snippets 当出处");
-    assert.ok(code.includes("pending.index + 1"), "用户决定后必须从下一条继续跑队列");
+    assert.ok(code.includes("runQueue(pending.fromId, pending.queue, pending.index,"), "决定作用于挂起的条目");
+    assert.ok(code.includes("index === start ? decision : undefined"), "后续条目不应复用上一个决定");
+    assert.ok(code.includes("onCancel={() => setPendingCandidates(null)}"), "取消相近节点确认不能写入");
   });
 
   it("浮条点击有回落路径，且按下时不许浏览器收掉选区", () => {

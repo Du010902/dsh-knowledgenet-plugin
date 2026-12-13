@@ -73,8 +73,8 @@ export function clippedEdgeSegment(
     /* 一端在前、一端在后 ⇒ 求出与近平面的交点，用交点替换后面那一端 ✓ */
     const denominator = cb[2] - ca[2];
     const t = Math.abs(denominator) < 1e-9 ? 0 : (NEAR_PLANE - ca[2]) / denominator;
-    const crossing = add(ca, scale(sub(cb, ca), Math.min(1, Math.max(0, t))));
-    crossing[2] = NEAR_PLANE;
+    const [x, y] = add(ca, scale(sub(cb, ca), Math.min(1, Math.max(0, t))));
+    const crossing: Vec3 = [x, y, NEAR_PLANE];
     if (ca[2] > NEAR_PLANE) cb = crossing;
     else ca = crossing;
   }

@@ -14,8 +14,8 @@
  */
 import { join } from "node:path";
 
-import type { DependencyEdge, Goal, GraphSnapshot, KnowledgeNode, LearnStatus, ScanReport } from "../vendor/upstream/data/types.ts";
-import type { LoadedLibrary } from "./library.ts";
+import type { DependencyEdge, Goal, GraphSnapshot, KnowledgeNode, LearnStatus, ScanReport } from "../../vendor/upstream/data/types.ts";
+import type { LoadedLibrary } from "../library.ts";
 import { V3_LIBRARY_FILE, readLibrary as readV3Library, type V3Edge, type V3Node } from "./store.ts";
 
 /** 合法学习状态（v3 里是自由字符串，落到已知三种，未知的按 todo 处理） */
@@ -52,7 +52,7 @@ function toKnowledgeNode(node: V3Node): KnowledgeNode {
   } as unknown as KnowledgeNode;
 }
 
-function toDependencyEdge(edge: V3Edge, index: number, nodes: V3Node[]): DependencyEdge {
+function toDependencyEdge(edge: V3Edge, index: number, nodeIds: ReadonlySet<string>): DependencyEdge {
   const at = Date.now() + index;
   return {
     id: edge.id,
@@ -62,7 +62,7 @@ function toDependencyEdge(edge: V3Edge, index: number, nodes: V3Node[]): Depende
     relationType: edge.type ?? "prerequisite",
     createdAt: at,
     updatedAt: at,
-    missing: !nodes.some((node) => node.id === edge.toId),
+    missing: !nodeIds.has(edge.toId),
     ...(edge.source === undefined ? {} : { source: edge.source }),
   } as unknown as DependencyEdge;
 }
@@ -125,7 +125,8 @@ export async function loadV3Library(root: string, withNotes = false): Promise<Lo
   if (library === undefined) return undefined;
 
   const nodes = library.nodes.map(toKnowledgeNode);
-  const edges = library.edges.map((edge, index) => toDependencyEdge(edge, index, library.nodes));
+  const ids = new Set(nodes.map(node => node.id));
+  const edges = library.edges.map((edge, index) => toDependencyEdge(edge, index, ids));
   const snapshot: GraphSnapshot = {
     revision: library.graphRevision,
     nodes,

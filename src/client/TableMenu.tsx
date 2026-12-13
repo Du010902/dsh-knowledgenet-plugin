@@ -156,7 +156,7 @@ export function TableEntry(props: {
   hint: string;
   t: (key: string) => string;
   onToggle: () => void;
-  nodeRef?: RefObject<HTMLButtonElement | null> | undefined;
+  nodeRef?: RefObject<HTMLButtonElement> | undefined;
 }): ReactNode {
   return (
     <button
@@ -198,7 +198,7 @@ export function TableMenu(props: {
   onAction: (action: TableMenuAction) => void;
   onDismiss: () => void;
   disabledReasons?: Partial<Record<TableMenuAction, string>> | undefined;
-  nodeRef?: RefObject<HTMLDivElement | null> | undefined;
+  nodeRef?: RefObject<HTMLDivElement> | undefined;
 }): ReactNode {
   const ownRef = useRef<HTMLDivElement | null>(null);
   /* 外部要拿节点（判内部/外部点击 ✓）⇒ 用外面给的那个 ref ✗ */

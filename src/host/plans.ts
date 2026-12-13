@@ -51,9 +51,9 @@ export interface Plan {
     | {
         at: number;
         /** 落地成功建出来的节点（供撤销） */
-        created: Array<{ itemId: string; nodeId?: string; title: string }>;
+        created: Array<{ itemId: string; nodeId?: string; title: string; hash?: string; edgeId?: string }>;
         /** 复用已有节点、没有新建的条目 */
-        reused: Array<{ itemId: string; nodeId?: string; title: string }>;
+        reused: Array<{ itemId: string; nodeId?: string; title: string; edgeId?: string }>;
         failed: Array<{ itemId: string; message: string }>;
       }
     | null;

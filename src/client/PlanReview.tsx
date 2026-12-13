@@ -297,6 +297,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
    * 用户这边**永远不再被它打扰** ✓。
    */
   const discard = useCallback((): void => {
+    if (busy !== null) return;
     const targets = pending.map((plan) => plan.id);
     setDialog(false);
     if (targets.length === 0) return;
@@ -314,13 +315,13 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
         }
       }
     })();
-  }, [pending, props.root, discardOnHost, report]);
+  }, [pending, props.root, discardOnHost, report, busy]);
 
   /** Esc = 取消这提案（与按钮同一语义 ✓；Enter 故意不绑：建节点必须是一次**明确的点击** ✗） */
   useEffect(() => {
     if (!dialog) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       discard();
@@ -330,6 +331,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
   }, [dialog, discard]);
 
   const apply = async (plan: PlanSummary): Promise<void> => {
+    if (busy !== null) return;
     const ids = selected[plan.id] ?? [];
     if (ids.length === 0) return;
     setBusy(plan.id);
@@ -358,6 +360,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
   };
 
   const undo = async (plan: { id: string }): Promise<void> => {
+    if (busy !== null) return;
     setBusy(plan.id);
     setError(null);
     try {
@@ -437,7 +440,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
             {copy.createdCount.replace("{n}", String(plan.createdCount))}
           </div>
           <div className="kn-plan-actions">
-            <button type="button" className="kn-btn" disabled={busy === plan.id} onClick={() => { void undo(plan); }}>
+            <button type="button" className="kn-btn" disabled={busy !== null} onClick={() => { void undo(plan); }}>
               {copy.undo}
             </button>
           </div>
@@ -455,7 +458,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
         <div className="kn-pdialog" role="dialog" aria-modal="true" aria-label={copy.pendingTitle} onClick={(event) => { event.stopPropagation(); }}>
           <div className="kn-pdialog-head">
             <span className="kn-pdialog-title">{copy.pendingTitle}</span>
-            <button type="button" className="kn-pdialog-close" aria-label={copy.close} title={copy.close} onClick={discard}>×</button>
+            <button type="button" className="kn-pdialog-close" aria-label={copy.close} title={copy.close} disabled={busy !== null} onClick={discard}>×</button>
           </div>
           <div className="kn-pdialog-body">
             {pending.map((plan) => {
@@ -471,7 +474,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
                   <div className="kn-pdialog-items">
                     {plan.items.map((item) => (
                       <label className="kn-pdialog-item" key={item.id}>
-                        <input type="checkbox" checked={picked.includes(item.id)} onChange={() => { toggle(plan, item.id); }} />
+                        <input type="checkbox" disabled={busy !== null} checked={picked.includes(item.id)} onChange={() => { toggle(plan, item.id); }} />
                         <span className="kn-pdialog-item-title">{item.title}</span>
                         <span className={`kn-pdialog-tag${item.reuse ? " is-reuse" : ""}`}>
                           {item.reuse ? copy.tagReuse : copy.tagCreate}
@@ -482,11 +485,11 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
                   <div className="kn-pdialog-actions">
                     <span className="kn-pdialog-hint">{copy.hint}</span>
                     {/* 只有两个出口：取消这提案（= 丢弃） / 创建选中的 N 条 ✓ */}
-                    <button type="button" className="kn-pdialog-btn" onClick={discard}>{copy.discard}</button>
+                    <button type="button" className="kn-pdialog-btn" disabled={busy !== null} onClick={discard}>{copy.discard}</button>
                     <button
                       type="button"
                       className="kn-pdialog-btn is-primary"
-                      disabled={busy === plan.id || picked.length === 0}
+                      disabled={busy !== null || picked.length === 0}
                       onClick={() => { void apply(plan); }}
                     >
                       {label === "" ? copy.nothingSelected : label}

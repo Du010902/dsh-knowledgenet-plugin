@@ -114,7 +114,7 @@ export const QUESTION_EN: Record<keyof typeof QUESTION_ZH, string> = {
 export interface QuestionContext {
   root: string;
   libraryId?: string;
-  nodes: { id: string; title: string }[];
+  nodes: { id: string; title: string; relativePath?: string }[];
   ownerNodeId?: string;
 }
 

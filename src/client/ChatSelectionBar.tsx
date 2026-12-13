@@ -20,7 +20,9 @@ import { createPortal } from "react-dom";
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
 import { makeTranslator } from "./card-model.ts";
 import { pickWorkspacePath } from "./workspace-path.ts";
-import { ConfirmDialog } from "./ConfirmDialog.tsx";
+import { CandidateDialog, type PrerequisiteCandidate } from "./ConfirmDialog.tsx";
+import { ensureGraphMenuStyle } from "./GraphContextMenu.tsx";
+import { duplicateTitles, nodeDetail } from "./node-search.ts";
 import {
   defaultTitle,
   keepKnownTargets,
@@ -33,7 +35,7 @@ import {
   type PrereqDraft,
   type StoredMemory,
 } from "./chat-selection.ts";
-import { notifyLibraryChanged, readCurrentContext, readLastWorkspacePath, readNodeTitle } from "./current-context.ts";
+import { notifyLibraryChanged, readCurrentContext, readNodeTitle } from "./current-context.ts";
 import { QuestionCapture } from "./QuestionCapture.tsx";
 import { QUESTION_ZH } from "./node-questions-client.ts";
 import { chatQuestionSource, chatTurnGroup } from "./question-navigation.ts";
@@ -193,10 +195,11 @@ function ensureStyle(): void {
     ".kn-ms-label-row .kn-pick-label { margin: 0; }",
     ".kn-ms-composer { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 7px; min-height: 90px; padding: 10px; box-sizing: border-box;",
     "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: var(--dsw-alias-bg-layer-1); }",
-    ".kn-ms-composer:focus-within { border-color: #819b91; }",
-    ".kn-ms-chip { display: inline-flex; align-items: center; gap: 3px; max-width: 100%; min-height: 30px; padding: 0 5px 0 10px;",
+    ".kn-ms-composer:focus-within { border-color: var(--dsw-alias-brand-primary); }",
+    ".kn-ms-chip { display: inline-flex; align-items: center; gap: 3px; box-sizing: border-box; max-width: 100%; min-height: 30px; padding: 0 5px 0 10px;",
     "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: var(--dsw-alias-bg-layer-2); color: inherit; }",
-    ".kn-ms-chip input { padding: 0; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }",
+    ".kn-ms-chip:focus-within, .kn-search-wrap:focus-within { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }",
+    ".kn-ms-chip input { min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }",
     ".kn-ms-remove { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px;",
     "  background: transparent; color: var(--dsw-alias-label-secondary); font-size: 16px; line-height: 1; cursor: pointer; }",
     ".kn-ms-remove:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); color: inherit; }",
@@ -217,14 +220,13 @@ function ensureStyle(): void {
     ".kn-ms-radio { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; color: inherit; font-size: 12px; }",
     ".kn-ms-radio input { margin: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }",
     ".kn-ms-radio:hover { color: var(--dsw-alias-label-primary); }",
-    ".kn-ms-note { margin-top: 8px; font-size: 12px; }",
     ".kn-ms-drag { font-size: 11px; letter-spacing: 4px; line-height: 1; color: var(--dsw-alias-label-secondary); opacity: .55; }",
     /*
      * 「设为前置」弹窗（形态照设计稿 `knowledgenet-picker-design.html`）：
      * 头部 / 内容 / 底部三段，全出血分隔线；字段与结果行都走宿主 token，亮暗主题自动跟随 ✓。
      */
     ".kn-pick-dialog {",
-    "  box-sizing: border-box; width: min(520px, calc(100vw - 48px)); max-height: calc(100vh - 96px); overflow: auto;",
+    "  box-sizing: border-box; width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain;",
     /*
      * **必须显式 `pointer-events: auto`**：收集弹窗的遮罩是 `pointer-events: none`（这样还能继续在对话里划词 ✓），
      * 子元素不打开指针事件的话整个弹窗都点不动 ✗（旧 `.kn-sel-modal` 就带着这一条，重构时容易漏）。
@@ -268,24 +270,27 @@ function ensureStyle(): void {
     ".kn-pick-row { display: flex; align-items: center; width: 100%; min-height: 34px; padding: 6px 10px;",
     "  border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }",
     ".kn-pick-row:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); }",
-    ".kn-pick-row[aria-pressed='true'] { border-color: #819b91; background: rgba(129, 155, 145, .18); }",
+    ".kn-pick-row[aria-pressed='true'] { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }",
+    ".kn-pick-dialog button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }",
     ".kn-pick-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
     ".kn-pick-row-mark { margin-left: auto; padding-left: 10px; font-size: 11px; color: var(--dsw-alias-label-secondary); }",
     ".kn-pick-row[aria-pressed='true'] .kn-pick-row-mark { color: inherit; }",
     ".kn-pick-empty { margin: 0; padding: 7px 10px; font-size: 12px; color: var(--dsw-alias-label-secondary); }",
     /* 底部：状态行 + 取消/确认添加 */
-    ".kn-pick-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 22px;",
+    ".kn-pick-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 22px;",
     "  border-top: 1px solid var(--dsw-alias-border-l2); }",
     ".kn-pick-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-secondary); }",
-    ".kn-pick-actions { display: flex; gap: 8px; flex: none; }",
-    ".kn-pick-btn { height: 34px; padding: 0 13px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px;",
+    ".kn-pick-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; }",
+    ".kn-pick-btn { min-height: 34px; padding: 4px 13px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px;",
     "  background: transparent; color: inherit; font: inherit; cursor: pointer; }",
     ".kn-pick-btn:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); }",
     ".kn-pick-btn.is-primary { border-color: transparent; background: var(--dsw-alias-brand-primary);",
     "  color: var(--dsw-alias-bg-base); }",
     ".kn-pick-btn.is-primary:hover:not(:disabled) { filter: brightness(1.06); }",
     ".kn-pick-btn.is-primary:disabled { opacity: .42; cursor: not-allowed; }",
-    ".kn-pick-error { margin: 0 22px 14px; font-size: 12px; color: var(--dsw-alias-state-error-primary); }",
+    ".kn-pick-row-name small { margin-left: 6px; color: var(--dsw-alias-label-secondary); }",
+    ".kn-pick-dialog[aria-busy=true] { cursor: progress; }",
+    ".kn-pick-error { overflow-wrap: anywhere; margin: 0 22px 14px; font-size: 12px; color: var(--dsw-alias-state-error-primary); }",
     ".kn-pick-section { margin-top: 12px; font-size: 11px; opacity: .6; }",
   ].join("\n");
   /*
@@ -518,17 +523,20 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
    */
   const [asPrereq, setAsPrereq] = useState(false);
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<Array<{ id: string; title: string }>>([]);
+  const [results, setResults] = useState<Array<{ id: string; title: string; path?: string }>>([]);
+  const searchRequest = useRef<AbortController | null>(null);
+  const libraryRequest = useRef<AbortController | null>(null);
   const [searching, setSearching] = useState(false);
   /**
    * 「相近候选」等用户决定时**挂起的队列**：第 `index` 条命中了候选，
-   * 用户决定后从 `index + 1` 继续 —— 多行时后面的行既不会被丢掉，也不会拿着同一个标题乱发 ✓。
+   * 用户决定只作用于第 `index` 条。取消后保留这条和剩余标签，便于修改或重试。
    */
   const [pendingCandidates, setPendingCandidates] = useState<{
     fromId: string;
     queue: PrereqDraft[];
     index: number;
-    candidates: string[];
+    ambiguous: boolean;
+    candidates: PrerequisiteCandidate[];
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   /**
@@ -592,28 +600,25 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
       return false;
     }
   })();
-  const allowedRef = useRef(allowed);
-  allowedRef.current = allowed;
-  /** 当前库根（有库时）；空串表示"还没有库" */
-  const libraryRootRef = useRef("");
-  /** 还没有库时，宿主建议的建库位置（`<工作区>/.dsh_knowledge`） */
-  const createPathRef = useRef("");
-  /** 弹窗里的一行反馈（建库/建点成功或失败 ✓ —— 必须可见，否则就是"点了没反应" ✗） */
-  const [note, setNote] = useState<string | null>(null);
+  // 每次打开都有独立身份，防止切换会话后旧请求改到新的弹窗。
+  const batchRef = useRef<{ scope: string; root: string } | null>(null);
   /** 多选弹窗是否打开 */
   const [multiOpen, setMultiOpen] = useState(false);
-  /**
-   * 多选弹窗里的**标签**：一个标签 = 一个待建的知识点 ✓
-   * （设计稿：chip 组 + 末尾一个可输入的新标签，Enter/粘贴多行追加、退格删最后一个 ✓）。
-   */
+  /** 每条划词对应一个可改名的标签。 */
   const [chips, setChips] = useState<string[]>([]);
-  /** 末尾输入框里正在敲的新标签 */
-  /** 「创建独立节点」正在跑：避免连点建出重复节点 ✗ */
   const busyRef = useRef(false);
+  const [writing, setWriting] = useState(false);
+  const lockWrites = (locked: boolean) => {
+    busyRef.current = locked;
+    setWriting(locked);
+  };
+  useEffect(() => () => {
+    batchRef.current = null;
+    searchRequest.current?.abort();
+    libraryRequest.current?.abort();
+  }, []);
   /** 作用域刚变过：此刻不允许再弹浮条（等下一次真正的按下 ✓）—— 彻底消除"一闪" ✓ */
   const suppressBarRef = useRef(false);
-  /** 已知的节点数量：-1 表示"还不知道"（不改按钮状态，避免误灰 ✓）；0 表示库是空的 ✓ */
-  const knownNodeCountRef = useRef(-1);
   /** 浮条弹出时所在的「会话|工作区」：一变就收起（见下面的轮询）✓ */
   const barScopeRef = useRef("");
   /** 正在拖动弹窗：拖动产生的 mouseup 不能当成"划词" ✗ */
@@ -637,15 +642,15 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
    * ⇒ 必须给一个键盘出口 ✓。
    */
   useEffect(() => {
-    if (!multiOpen) return undefined;
+    if (!multiOpen || pendingCandidates) return undefined;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented || busyRef.current) return;
       closeMulti();
-      report("multi-cancel", "esc");
+      report("multi-cancel", { reason: "esc" });
     };
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); };
-  }, [multiOpen]);
+  }, [multiOpen, pendingCandidates]);
 
   /**
    * 拖动多选弹窗（按住标题拖 ✓）。
@@ -659,18 +664,16 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
   const startDragMulti = (event: React.MouseEvent<HTMLDivElement>): void => {
     const startX = event.clientX;
     const startY = event.clientY;
-    const origin = multiPos ?? {
-      // 首次拖动：以当前实际位置为起点，避免"跳一下"✗
-      x: window.innerWidth / 2 - 280,
-      y: Math.max(24, window.innerHeight / 2 - 140),
-    };
+    const dialog = event.currentTarget.closest(".kn-pick-dialog");
+    if (!dialog || event.button !== 0) return;
+    const origin = dialog.getBoundingClientRect();
     draggingRef.current = true;
     const onMove = (move: MouseEvent): void => {
       // 拖动不是划词：把浏览器顺手产生的选区清掉 ✓
       try { window.getSelection()?.removeAllRanges(); } catch { /* 忽略 */ }
       setMultiPos({
-        x: Math.min(window.innerWidth - 120, Math.max(8, origin.x + (move.clientX - startX))),
-        y: Math.min(window.innerHeight - 80, Math.max(8, origin.y + (move.clientY - startY))),
+        x: Math.max(8, Math.min(window.innerWidth - origin.width - 8, origin.left + move.clientX - startX)),
+        y: Math.max(8, Math.min(window.innerHeight - origin.height - 8, origin.top + move.clientY - startY)),
       });
     };
     const onUp = (): void => {
@@ -706,6 +709,16 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
 
   /** 关掉多选弹窗（顺带清空标签 ✓） */
   const closeMulti = (): void => {
+    batchRef.current = null;
+    searchRequest.current?.abort();
+    libraryRequest.current?.abort();
+    setQuery("");
+    setResults([]);
+    setSearching(false);
+    setPendingCandidates(null);
+    libraryKeyRef.current = "";
+    setLibraryTitles(null);
+    setMultiPos(null);
     collecting.current = false;
     setMultiOpen(false);
     setChips([]);
@@ -733,7 +746,10 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
     fromId: string,
     draft: PrereqDraft,
     create: boolean,
-  ): Promise<{ kind: "ok"; created: boolean } | { kind: "candidates"; candidates: string[] } | { kind: "error"; message: string }> => {
+    toId: string | undefined,
+    target: { root?: string; sessionId?: string },
+  ): Promise<{ kind: "ok"; created: boolean } | { kind: "candidates"; candidates: PrerequisiteCandidate[]; ambiguous: boolean } | { kind: "error"; message: string }> => {
+    const batch = batchRef.current;
     report("add", { create, titleChars: draft.title.length });
     /* 标题被清空时回落到默认标题 ✓（不然宿主会回一句"title 不能为空"，用户还得自己找回来 ✗） */
     const nodeTitle = draft.title.trim() === "" ? defaultTitle(draft.text) : draft.title.trim();
@@ -742,11 +758,11 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ kind: "add-prerequisite", fromId, title: nodeTitle, snippet: draft.text, create }),
+        body: JSON.stringify({ kind: "add-prerequisite", ...target, fromId, toId, title: nodeTitle, snippet: draft.text, create }),
       });
       const body = (await response.json()) as {
         ok?: boolean;
-        added?: { created?: boolean; candidates?: Array<{ title?: string }> };
+        added?: { created?: boolean; candidates?: PrerequisiteCandidate[]; error?: { code?: string } };
         error?: { code?: string; message?: string };
       };
       if (body.ok !== true) {
@@ -755,7 +771,8 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
          * **归属节点在当前库里不存在**（跨库残留的推荐）⇒ 顺手把它从记忆里删掉 ✓，
          * 免得下次又推荐一次、又失败（自愈）。库里节点表的这份也一并剔除 ✓。
          */
-        if (code === "node_not_found") {
+        if (batch && isCurrentBatch(batch) && code === "node_not_found") {
+          setSelectedTarget(null);
           forgetTarget(fromId);
           setLibraryTitles((prev) => {
             if (prev === null || prev[fromId] === undefined) return prev;
@@ -768,10 +785,10 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
         report("add-failed", { code, message: body.error?.message ?? "" });
         return { kind: "error", message: body.error?.message ?? props.copy.failed };
       }
-      const candidates = (body.added?.candidates ?? []).map((item) => item.title ?? "").filter((item) => item !== "");
+      const candidates = (body.added?.candidates ?? []).filter(item => item.title);
       if (create !== true && candidates.length > 0) {
         report("add-candidates", { count: candidates.length });
-        return { kind: "candidates", candidates };
+        return { kind: "candidates", candidates, ambiguous: body.added?.error?.code === "ambiguous_target" };
       }
       report("add-done", { created: body.added?.created === true });
       return { kind: "ok", created: body.added?.created === true };
@@ -790,16 +807,8 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
 
   /** 队列全部落地后的收尾：通知面板刷新 + 关掉这一轮的所有界面 ✓ */
   const finishQueue = (): void => {
-    setError(null);
-    setSelectedTarget(null);
-    setAsPrereq(false);
-    setMultiOpen(false);
-    setChips([]);
-    collecting.current = false;
+    closeMulti();
     setBar(null);
-    setQuery("");
-    setResults([]);
-    /* 通知面板**刷新数据 + 重跑布局 + 重新取景** ✓（否则新节点落在视野外 ✗） */
     notifyLibraryChanged();
   };
 
@@ -816,57 +825,51 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
    * @param queue - 草稿队列。
    * @param start - 从第几条开始（恢复时用）。
    */
-  const runQueue = async (fromId: string, queue: readonly PrereqDraft[], start: number): Promise<void> => {
-    for (let index = start; index < queue.length; index += 1) {
-      const outcome = await postAdd(fromId, queue[index], false);
-      if (outcome.kind === "candidates") {
-        setPendingCandidates({ fromId, queue: [...queue], index, candidates: outcome.candidates });
+  const runQueue = async (
+    fromId: string, queue: readonly PrereqDraft[], start: number,
+    decision?: { title: string; create: boolean; toId?: string },
+  ): Promise<void> => {
+    const batch = batchRef.current;
+    if (busyRef.current || !batch || !isCurrentBatch(batch)) return;
+    const target = pickerTarget();
+    lockWrites(true);
+    setError(null);
+    try {
+      for (let index = start; index < queue.length; index += 1) {
+        const choice = index === start ? decision : undefined;
+        const draft = queue[index]!;
+        const outcome = await postAdd(fromId, choice ? { ...draft, title: choice.title } : draft,
+          choice?.create ?? false, choice?.toId, target);
+        if (!isCurrentBatch(batch)) {
+          if (index > start || outcome.kind === "ok") notifyLibraryChanged();
+          return;
+        }
+        if (outcome.kind === "ok") continue;
+        // 已完成的条目从待办移除。取消候选或重试时，只处理剩余部分。
+        setChips(queue.slice(index).map(item => item.text));
+        if (index > start) notifyLibraryChanged();
+        if (outcome.kind === "candidates") {
+          setPendingCandidates({ fromId, queue: [...queue], index, candidates: outcome.candidates, ambiguous: outcome.ambiguous });
+        } else {
+          setError(outcome.message);
+        }
         return;
       }
-      if (outcome.kind === "error") {
-        setError(outcome.message);
-        return;
-      }
-    }
-    rememberTarget(fromId);
-    report("prereq-create", `lines:${queue.length - start}`);
-    finishQueue();
+      rememberTarget(fromId);
+      report("prereq-create", { count: queue.length - start });
+      finishQueue();
+    } finally { lockWrites(false); }
   };
 
-  /**
-   * 用户对「相近候选」的决定：复用某个候选（create=false）或坚持新建（create=true），
-   * 然后把挂起的队列跑完 ✓。
-   *
-   * 为什么必须**显式传标题**：旧实现在对话框里 `setTitle(target)` 之后立刻调 `addTo`，
-   * 而 `addTo` 读的是**这次渲染闭包里的旧标题** ✗ ⇒ 「复用」发出去的还是原来那个标题
-   * ⇒ 又命中同一批候选 ⇒ 对话框再次弹出，**点几次都不动**（死循环 ✓）。
-   *
-   * @param nodeTitle - 这条草稿最终要用的标题。
-   * @param create - true = 坚持新建。
-   */
-  const resolveCandidate = async (nodeTitle: string, create: boolean): Promise<void> => {
+  const resolveCandidate = (choice?: PrerequisiteCandidate): void => {
     const pending = pendingCandidates;
-    if (pending === null) return;
+    if (!pending || busyRef.current) return;
     setPendingCandidates(null);
-    const draft: PrereqDraft = { ...pending.queue[pending.index], title: nodeTitle };
-    const outcome = await postAdd(pending.fromId, draft, create);
-    if (outcome.kind === "error") {
-      setError(outcome.message);
-      /*
-       * 失败后弹窗必须回来 ✓（合并成一层后只有一个弹窗，"关掉再报错"就是"点了没反应" ✗）：
-       * 恢复成"前置模式 + 目标已选"的现场，用户能直接看到错误、再点一次按钮重试 ✓。
-       */
-      setMultiOpen(true);
-      setAsPrereq(true);
-      collecting.current = true;
-      setSelectedTarget({ id: pending.fromId, title: titleOf(pending.fromId) });
-      return;
-    }
-    if (outcome.kind === "candidates") {
-      setPendingCandidates({ ...pending, candidates: outcome.candidates });
-      return;
-    }
-    await runQueue(pending.fromId, pending.queue, pending.index + 1);
+    void runQueue(pending.fromId, pending.queue, pending.index, {
+      title: choice?.title ?? pending.queue[pending.index]!.title,
+      toId: choice?.id,
+      create: !choice,
+    });
   };
 
   /**
@@ -878,71 +881,35 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
    *
    * @param text - 选中的文字（已归一化）。
    */
-  const createStandalone = async (text: string): Promise<boolean> => {
+  const createStandalone = async (text: string, batch: NonNullable<typeof batchRef.current>): Promise<string | null> => {
     const title = text.trim();
-    if (title === "") {
-      setNote(copy.nothingSelected);
-      return false;
-    }
+    if (!title) return copy.nothingSelected ?? copy.failed;
     try {
-      let root = libraryRootRef.current;
-      if (root === "") {
-        /*
-         * **写入目标必须先拿到**（这是"点了没创建"的根因 ✓）：
-         * 之前多选分支被提到门禁之前 ⇒ `libraryRootRef`/`createPathRef` 还是空的 ✗，
-         * 而失败提示只写在（那时已隐藏的）浮条上 ⇒ 表现为"静默没反应" ✗。
-         * 现在这里**自己现算一次**（现读 DOM 工作区 → 问宿主 → 需要就先建库 ✓）。
-         */
-        const target = await resolveWriteTarget();
-        root = target.root !== "" ? target.root : target.createPath;
-        if (root === "") {
-          setNote(copy.noWorkspace);
-          report("standalone-create", "no-workspace");
-          return false;
-        }
+      if (!batch.root) {
+        const { root, createPath } = await resolveWriteTarget();
+        if (!isCurrentBatch(batch)) return copy.noWorkspace ?? copy.failed;
+        if (root) batch.root = root;
+        else if (createPath) {
+          const created = await fetch(GRAPH_API_ROUTE, {
+            method: "POST", credentials: "same-origin",
+            headers: { "content-type": "application/json", accept: "application/json" },
+            body: JSON.stringify({ kind: "create-library", root: createPath }),
+          });
+          const outcome = await created.json();
+          if (!outcome?.ok && outcome?.error?.code !== "already_exists") return outcome?.error?.message || copy.createLibraryFailed;
+          batch.root = createPath;
+        } else return copy.noWorkspace ?? copy.failed;
       }
-      if (createPathRef.current !== "" && libraryRootRef.current === "") {
-        // 还没有库：按宿主建议的位置建一个（用户要求：创建第一个节点时默认同时创建知识库 ✓）
-        const created = await fetch(GRAPH_API_ROUTE, {
-          method: "POST",
-          headers: { "content-type": "application/json", accept: "application/json" },
-          credentials: "same-origin",
-          body: JSON.stringify({ kind: "create-library", root: createPathRef.current }),
-        });
-        const outcome = (await created.json().catch(() => null)) as
-          | { ok?: boolean; error?: { code?: string; message?: string } }
-          | null;
-        if (outcome?.ok !== true) {
-          const code = outcome?.error?.code ?? "unknown";
-          setNote(`${copy.createLibraryFailed}：[${code}] ${outcome?.error?.message ?? ""}`);
-          report("standalone-create", `library-failed:${code}`);
-          return false;
-        }
-        libraryRootRef.current = createPathRef.current;
-        root = createPathRef.current;
-      }
+      if (!isCurrentBatch(batch)) return copy.noWorkspace ?? copy.failed;
       const response = await fetch(GRAPH_API_ROUTE, {
-        method: "POST",
+        method: "POST", credentials: "same-origin",
         headers: { "content-type": "application/json", accept: "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ kind: "create-node", root, title }),
+        body: JSON.stringify({ kind: "create-node", root: batch.root, title }),
       });
-      const body = (await response.json().catch(() => null)) as
-        | { ok?: boolean; node?: { title?: string }; error?: { code?: string; message?: string } }
-        | null;
-      if (body?.ok !== true) {
-        const code = body?.error?.code ?? "unknown";
-        setNote(`${copy.createNodeFailed}：[${code}] ${body?.error?.message ?? ""}`);
-        report("standalone-create", `node-failed:${code}`);
-        return false;
-      }
-      setNote(`${copy.createNodeDone}：${body.node?.title ?? title}`);
-      report("standalone-create", "ok");
-      return true;
+      const body = await response.json();
+      return body?.ok === true ? null : body?.error?.message || copy.createNodeFailed;
     } catch (cause) {
-      setNote(`${copy.createNodeFailed}：${cause instanceof Error ? cause.message : String(cause)}`);
-      report("standalone-create", `threw:${cause instanceof Error ? cause.message : String(cause)}`.slice(0, 120));
-      return false;
+      return cause instanceof Error ? cause.message : String(cause);
     }
   };
 
@@ -1048,8 +1015,6 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
      * 也不用再问宿主 ✓。实测：某些会话里前三种路径都拿不到 ⇒ 出现过"找不到当前工作区" ✗。
      */
     if (typeof published?.libraryRoot === "string" && published.libraryRoot.trim() !== "") {
-      libraryRootRef.current = published.libraryRoot;
-      createPathRef.current = "";
       return { root: published.libraryRoot, createPath: "" };
     }
     const publishedPath = published?.workspacePath ?? "";
@@ -1058,8 +1023,6 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
     const snapshotPath = lastScopeRef.current.startsWith(sessionKey) ? pathRef.current : "";
     const effectivePath = [workspacePath, publishedPath, snapshotPath].map((v) => v.trim()).find((v) => v !== "") ?? "";
     if (effectivePath === "") {
-      libraryRootRef.current = "";
-      createPathRef.current = "";
       return { root: "", createPath: "" };
     }
     try {
@@ -1075,25 +1038,19 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
         if (byWorkspace.ok) resolvedRoot = byWorkspace.root;
         else if (createPath === "") createPath = byWorkspace.createPath;
       }
-      libraryRootRef.current = resolvedRoot;
-      createPathRef.current = createPath;
       return { root: resolvedRoot, createPath };
     } catch {
-      libraryRootRef.current = "";
-      createPathRef.current = "";
       return { root: "", createPath: "" };
     }
   };
 
-  /**
-   * **划词那一刻**的权威判定（异步）。
-   *
-   * 规则（用户要求）：**只有"有工作区归属"的会话**才参与 ✓ —— 判据是侧栏里当前会话行往上能找到
-   * `workspace:` 分组行（`domWorkspacePath()` 找不到就返回空串 ✓）；未分组会话直接拒绝，
-   * 而且**放在探测之前**：既不看库、也不打宿主 ✓。
-   *
-   * @returns 是否允许 + 判定依据（供上报）。
-   */
+  const batchScope = () => `${lastScopeRef.current}|${domSessionId() ?? ""}|${domWorkspacePath()}`;
+  const isCurrentBatch = (batch: NonNullable<typeof batchRef.current>): boolean => {
+    if (batch !== batchRef.current) return false;
+    if (batch.scope === batchScope()) return true;
+    closeMulti();
+    return false;
+  };
 
   /*
    * 门禁判定上报：`shown` 一直不出现时，靠它区分「被门禁挡住」还是「选区没识别到」。
@@ -1122,6 +1079,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
   useEffect(() => {
     if (typeof document === "undefined") return;
     ensureStyle();
+    ensureGraphMenuStyle(document);
 
     const selectionInfo = (): { ok: true; text: string; x: number; y: number; root: Element | null } | { ok: false; reason: string } => {
       try {
@@ -1268,9 +1226,10 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
        * **弹窗已开**：每选一块就追加一个标签 ✓（设计稿：继续划词自动追加 ✓）。
        * 不做门禁、不打宿主 —— 弹窗已经开着，目标在打开时就解析过 ✓。
        */
+      if (batchRef.current && !isCurrentBatch(batchRef.current)) return;
       if (collecting.current) {
         const text = info.text.trim();
-        if (text === "") return;
+        if (text === "" || busyRef.current) return;
         setChips((current) => appendChips(current, text));
         report("multi-append-line", { chars: text.length });
         return;
@@ -1293,10 +1252,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
         if (!hasWorkspace) {
           hasWorkspace = (published?.libraryRoot ?? "").trim() !== "" || (published?.workspacePath ?? "").trim() !== "";
         }
-        knownNodeCountRef.current = published === null ? -1 : Object.keys(published.titles ?? {}).length;
-      } catch {
-        knownNodeCountRef.current = -1;
-      }
+      } catch { /* 仍可使用 DOM 判定 */ }
       if (!hasWorkspace) {
         report("blocked-by-gate", { source: "no-workspace" });
         setBar(null);
@@ -1339,7 +1295,6 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
           ...(questionSource ? { questionSource } : {}),
           ...(turnGroup ? { turnGroup } : {}),
         });
-        setNote(null);
         report("bar-shown", { chars: info.text.length, host: host !== null });
       };
       const host = hostSelectionSurface(info.root);
@@ -1497,6 +1452,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
      * 不如**直接核对作用域**：每 400ms 比一次，作用域变了就收起 ✓ —— 覆盖所有切换方式 ✓。
      */
     const scopeTimer = window.setInterval(() => {
+      if (batchRef.current) isCurrentBatch(batchRef.current);
       if (barScopeRef.current === "") return;
       const scope = `${domSessionId() ?? ""}|${domWorkspacePath()}`;
       if (scope !== barScopeRef.current) {
@@ -1560,7 +1516,17 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
    * 现在无条件按**当前库**取一次，并把结果当成"什么存在"的**唯一依据** ✓；
    * 取不到就置 `null`，此时一个推荐都不显示 ✓。
    */
+  const pickerTarget = (): { root?: string; sessionId?: string } => {
+    const sessionId = domSessionId() ?? props.sessionId;
+    const context = readCurrentContext(sessionId ?? null);
+    const root = libraryKeyRef.current || context?.libraryRoot || domWorkspacePath() || context?.workspacePath
+      || (lastScopeRef.current.startsWith(`${sessionId ?? ""}|`) ? pathRef.current : "");
+    return root ? { root } : { sessionId };
+  };
   const loadLibraryNodes = async (): Promise<void> => {
+    libraryRequest.current?.abort();
+    const controller = new AbortController();
+    libraryRequest.current = controller;
     try {
       /*
        * 取数顺序（可靠度从高到低）：
@@ -1568,29 +1534,16 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
        * 2. 最近一次发布的工作区路径（`?root=`，实测面板走这条路取数成功 ✓）；
        * 3. 当前聊天会话 id（有些会话里 `?sessionId=` 会答"找不到库" ✗，所以放最后）。
        */
-      const sessionId = domSessionOf();
-      const published = (() => {
-        try {
-          return readCurrentContext(sessionId);
-        } catch {
-          return null;
-        }
-      })();
-      const root = (published?.libraryRoot ?? "").trim() || readLastWorkspacePath().trim();
-      const url = root !== ""
-        ? `${GRAPH_API_ROUTE}?root=${encodeURIComponent(root)}`
-        : (sessionId === null ? GRAPH_API_ROUTE : `${GRAPH_API_ROUTE}?sessionId=${encodeURIComponent(sessionId)}`);
-      const response = await fetch(url, { headers: { accept: "application/json" }, credentials: "same-origin" });
-      const body = (await response.json()) as {
-        ok?: boolean;
-        library?: { root?: string };
+      const { root, sessionId } = pickerTarget();
+      const url = root ? `${GRAPH_API_ROUTE}?root=${encodeURIComponent(root)}`
+        : (sessionId ? `${GRAPH_API_ROUTE}?sessionId=${encodeURIComponent(sessionId)}` : GRAPH_API_ROUTE);
+      const response = await fetch(url, { signal: controller.signal, headers: { accept: "application/json" }, credentials: "same-origin" });
+      const body = await response.json() as {
+        ok?: boolean; library?: { root?: string }; error?: { message?: string };
         nodes?: Array<{ id?: string; title?: string }>;
       };
-      if (body.ok !== true) {
-        setLibraryTitles(null);
-        report("library-nodes", "not-ok");
-        return;
-      }
+      if (controller.signal.aborted) return;
+      if (body.ok !== true) throw new Error(body.error?.message ?? props.copy.failed);
       const map: Record<string, string> = {};
       for (const node of body.nodes ?? []) {
         if (typeof node.id === "string" && typeof node.title === "string") map[node.id] = node.title;
@@ -1599,8 +1552,9 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
       setLibraryTitles(map);
       report("library-nodes", { count: Object.keys(map).length });
     } catch {
-      /* 读不到就保持"不知道" ⇒ 不显示任何推荐（搜索仍然可用 ✓） */
-      setLibraryTitles(null);
+      if (controller.signal.aborted) return;
+      setLibraryTitles({});
+      setError(props.copy.failed);
     }
   };
 
@@ -1634,25 +1588,29 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
 
   /** 调宿主：搜索可选目标节点 */
   const doSearch = async (text: string): Promise<void> => {
-    if (text.trim() === "") {
-      setResults([]);
-      return;
-    }
+    searchRequest.current?.abort();
+    setResults([]);
+    setError(null);
+    if (!text.trim()) { setSearching(false); return; }
+    const controller = new AbortController();
+    searchRequest.current = controller;
     setSearching(true);
     try {
       const response = await fetch(GRAPH_API_ROUTE, {
-        method: "POST",
+        method: "POST", signal: controller.signal,
         headers: { "content-type": "application/json", accept: "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ kind: "search-nodes", query: text }),
+        body: JSON.stringify({ kind: "search-nodes", ...pickerTarget(), query: text }),
       });
-      const body = (await response.json()) as { ok?: boolean; nodes?: Array<{ id: string; title: string }> };
-      setResults(body.ok === true ? (body.nodes ?? []) : []);
+      const body = await response.json() as { ok?: boolean; nodes?: Array<{ id: string; title: string; path?: string }>; error?: { message?: string } };
+      if (controller.signal.aborted) return;
+      if (body.ok !== true) throw new Error(body.error?.message ?? props.copy.failed);
+      setResults(body.nodes ?? []);
       report("search", { count: (body.nodes ?? []).length });
-    } catch {
-      setResults([]);
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : props.copy.failed);
     } finally {
-      setSearching(false);
+      if (!controller.signal.aborted) setSearching(false);
     }
   };
 
@@ -1676,9 +1634,10 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
    * 结果区**只有一份**（设计稿）：没输入时列推荐，有输入时列搜索结果；
    * 行上的「选择 / ✓」由 `selectedTarget` 决定（先选、再确认添加）。
    */
-  const pickRows: Array<{ id: string; title: string }> = query.trim() === ""
+  const pickRows: Array<{ id: string; title: string; path?: string }> = query.trim() === ""
     ? recommended.map((id) => ({ id, title: labelOf(id) }))
     : results;
+  const repeated = duplicateTitles(pickRows);
 
   /**
    * 切回「创建独立节点」：把上一次的报错清掉 ✓。
@@ -1719,29 +1678,39 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
 
   /**
    * 「创建独立节点」：逐个建，**提示留在弹窗里**（先建、后关 ✗→✓：关闭后再报错就是"点了没反应" ✗）；
-   * 只有**至少成功一个**才清空并关窗 ✓。`busyRef` 兜住连点，避免建出重复节点 ✗。
+   * 部分成功时只保留失败项，避免重试把已完成的节点再建一遍。
    */
   const createStandaloneAll = (): void => {
-    if (busyRef.current) return;
+    const batch = batchRef.current;
+    if (busyRef.current || !batch || !isCurrentBatch(batch)) return;
     const list = [...chips];
     if (list.length === 0) return;
-    busyRef.current = true;
+    lockWrites(true);
+    setError(null);
     void (async () => {
+      const failed: string[] = [];
+      let reason = "";
       let ok = 0;
       try {
         for (const name of list) {
-          if (await createStandalone(name)) ok += 1;
+          const failure = await createStandalone(name, batch);
+          if (failure === null) ok++;
+          else {
+            reason ||= failure;
+            failed.push(name);
+          }
+          if (!isCurrentBatch(batch)) return;
         }
+        if (!failed.length) closeMulti();
+        else {
+          setChips(failed);
+          setError([tr("bulkCreateFailed", { done: ok, total: list.length }), reason].join(" · "));
+        }
+        report("standalone-create", { done: ok, total: list.length });
       } finally {
-        busyRef.current = false;
+        if (ok) notifyLibraryChanged();
+        lockWrites(false);
       }
-      if (ok > 0) {
-        notifyLibraryChanged();
-        closeMulti();
-      } else {
-        setNote(tr("bulkCreateFailed", { done: 0, total: list.length }));
-      }
-      report("standalone-create", `multi:${ok}/${list.length}`);
     })();
   };
 
@@ -1783,7 +1752,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
               if (text === "") return;
               /* 打开弹窗：当前这段文字就是第一个标签 ✓（之后继续划词会往后追加 ✓） */
               setChips(appendChips([], text));
-              setNote(null);
+              batchRef.current = { scope: batchScope(), root: "" };
               setError(null);
               collecting.current = true;
               setMultiOpen(true);
@@ -1815,7 +1784,8 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
           <div
             className="kn-pick-dialog"
             role="dialog"
-            aria-modal="true"
+            aria-busy={writing}
+            {...(writing || pendingCandidates ? { inert: "" } : {})}
             /*
              * 标题已按用户要求去掉 ⇒ 不能再写 `aria-labelledby`（那个 id 已经不存在，
              * 悬空引用会让读屏念不出弹窗名字 ✗）。
@@ -1919,7 +1889,6 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                   <span>{copy.multiAsPrereq}</span>
                 </label>
               </div>
-              {note === null ? null : <div className="kn-ms-note" style={{ opacity: 1 }}>{note}</div>}
 
               {/*
                 * 选中「添加为前置」后才展开（未选中时这一整块不渲染 ⇒ 收起来 ✓）。
@@ -1988,6 +1957,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                       }}
                       onChange={(event) => {
                         setQuery(event.target.value);
+                        setSelectedTarget(null);
                         void doSearch(event.target.value);
                       }}
                     />
@@ -2028,7 +1998,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                             aria-pressed={active}
                             onClick={() => { setSelectedTarget({ id: row.id, title: row.title }); }}
                           >
-                            <span className="kn-pick-row-name">{row.title}</span>
+                            <span className="kn-pick-row-name">{row.title}{repeated.has(row.title) ? <small>{nodeDetail(row)}</small> : null}</span>
                             <span className="kn-pick-row-mark">{active ? "✓" : (copy.selectMark)}</span>
                           </button>
                         );
@@ -2070,7 +2040,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                    *
                    * 置灰理由写在 title 里：空标签 / 空库 / 还没选目标，三种情况用户都该知道为什么点不动 ✓。
                    */
-                  disabled={chips.length === 0 || (asPrereq && selectedTarget === null)}
+                  disabled={chips.length === 0 || writing || chips.some(chip => !chip.trim()) || (asPrereq && selectedTarget === null)}
                   title={
                     chips.length === 0 ? tr("needOneChip")
                       : asPrereq && libraryTitles !== null && Object.keys(libraryTitles).length === 0
@@ -2096,7 +2066,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
               * 写入失败的提示留在**这个弹窗里**（不能只在底部状态行里闪一下）：
               * 合并成一层之后弹窗不会再被别的层顶掉，所以这条错误看得见、也等得到用户处理 ✓。
               */}
-            {error === null ? null : <div className="kn-pick-error">{error}</div>}
+            {error === null ? null : <div className="kn-pick-error" role="alert">{error}</div>}
           </div>
         </div>,
         document.body,
@@ -2104,14 +2074,10 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
 
 
       {pendingCandidates === null ? null : (
-        <ConfirmDialog
-          title={props.copy.candidatesTitle}
-          message={`${props.copy.candidatesMessage}：${pendingCandidates.candidates.join("、")}`}
-          confirmLabel={`${props.copy.reuse}「${pendingCandidates.candidates[0]}」`}
-          cancelLabel={props.copy.createAnyway}
-          /* 决定后由 `resolveCandidate` 用**显式标题**重发，并从下一条继续 ✓（不再读闭包里的旧标题 ✗） */
-          onConfirm={() => { void resolveCandidate(pendingCandidates.candidates[0] ?? "", false); }}
-          onCancel={() => { void resolveCandidate(pendingCandidates.queue[pendingCandidates.index]?.title ?? "", true); }}
+        <CandidateDialog copy={copy} candidates={pendingCandidates.candidates}
+          onCancel={() => setPendingCandidates(null)}
+          onReuse={candidate => resolveCandidate(candidate)}
+          onCreate={pendingCandidates.ambiguous ? undefined : () => resolveCandidate()}
         />
       )}
     </>

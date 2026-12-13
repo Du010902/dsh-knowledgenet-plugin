@@ -864,7 +864,7 @@ export function aimAt(state: InteriorState, target: Vec3, distance: number): voi
  */
 export function fitSphere(state: InteriorState, radius: number, distance: number): void {
   const outward = sub(state.eye, state.center);
-  const direction = length(outward) < 1e-6 ? [0, 0, 1] : normalize(outward);
+  const direction: Vec3 = length(outward) < 1e-6 ? [0, 0, 1] : normalize(outward);
   state.eye = add(state.center, scale(direction, Math.max(distance, radius * 1.05)));
   state.view = quatLookAt(normalize(sub(state.center, state.eye)));
 }

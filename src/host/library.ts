@@ -25,8 +25,17 @@ import {
 import { scanLibrary } from "../vendor/upstream/data/v2/scanner.ts";
 import { NodeVfs } from "./node-vfs.ts";
 import { loadV3Library } from "./v3/adapter.ts";
-import { createLibrary as createV3Library, seedNodeIndex } from "./v3/store.ts";
+import { createLibrary as createV3Library, seedNodeIndex, unsupportedLibraryMessage } from "./v3/store.ts";
 import { recordScan } from "./status.ts";
+
+export class UnsupportedLibraryError extends Error {
+  readonly code = "unsupported_format";
+  readonly detail: { kind: "legacy_library"; formatVersion: number };
+  constructor(root: string, version: number) {
+    super(unsupportedLibraryMessage(root, version));
+    this.detail = { kind: "legacy_library", formatVersion: version };
+  }
+}
 
 export interface LoadedLibrary {
   root: string;
@@ -144,7 +153,8 @@ async function readLegacyManifest(root: string): Promise<number | undefined> {
 export async function loadLibrary(
   root: string,
   options: { refresh?: boolean } = {},
-): Promise<LoadedLibrary> {  const started = Date.now();
+): Promise<LoadedLibrary> {
+  const started = Date.now();
   const cached = cache.get(root);
   if (options.refresh !== true && cached !== undefined && Date.now() - cached.at < CACHE_TTL_MS) {
     // 命中：记一条 ms=0 的指标，这样"缓存到底有没有起作用"能从 kn_status 直接读出来
@@ -209,13 +219,7 @@ export async function loadLibrary(
 
     const legacy = await readLegacyManifest(root);
     if (legacy !== undefined) {
-      throw new RepositoryError(
-        "unsupported_format",
-        `这个知识库是老格式（formatVersion=${legacy}），当前版本只支持新格式：`
-        + `一节点一个 markdown（library.json 里 formatVersion: 3）。`
-        + `请把 ${root} 整个删掉，然后在面板里点「知识库图谱」重新创建。`,
-        { kind: "legacy_library", formatVersion: legacy },
-      );
+      throw new UnsupportedLibraryError(root, legacy);
     }
     throw new RepositoryError("not_found", `这里还不是知识库：${root}`, { kind: "library_missing", createPath: root });
   })();
@@ -385,7 +389,8 @@ export async function createLibrary(root: string, title?: string): Promise<Creat
   if (!created.ok) {
     return {
       ok: false,
-      code: created.code === "already_library" ? "already_exists" : created.code,
+      code: created.code === "already_library" ? "already_exists"
+        : created.code === "invalid_root" || created.code === "not_empty" ? created.code : "write_failed",
       message: created.message,
     };
   }

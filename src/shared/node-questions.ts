@@ -96,10 +96,8 @@ export function readQuestionSource(input: unknown): QuestionSource | undefined {
 export function readQuestionGroupSource(input: unknown): QuestionGroupSource | undefined {
   if (!input || typeof input !== "object") return undefined;
   const value = input as Record<string, unknown>;
-  if (value.kind === "chat" || value.kind === "file") {
-    if (!isNonempty(value.sessionId, 300)) return undefined;
-  }
   if (value.kind === "chat") {
+    if (!isNonempty(value.sessionId, 300)) return undefined;
     if (isNonempty(value.messageKey, 500) && (value.seq === undefined || isIndex(value.seq, 0))) {
       return { kind: "chat", sessionId: value.sessionId, messageKey: value.messageKey, ...(value.seq === undefined ? {} : { seq: value.seq }) };
     }
@@ -109,6 +107,7 @@ export function readQuestionGroupSource(input: unknown): QuestionGroupSource | u
     return isNonempty(value.nodeId, 300) ? { kind: "note", nodeId: value.nodeId } : undefined;
   }
   if (value.kind === "file") {
+    if (!isNonempty(value.sessionId, 300)) return undefined;
     if (isNonempty(value.path, 4096) && !/[\\:]/.test(value.path)
       && value.path.split("/").every((part) => part !== "" && part !== "." && part !== "..")
       && (value.line === undefined || isIndex(value.line, 1))) {
@@ -160,7 +159,7 @@ export function questionGroupKey(source: QuestionGroupSource): string {
  * @param question - 旧疑问 ✓。
  * @returns 能归的来源；对话来源 ⇒ `undefined` ✓。
  */
-export function legacyQuestionGroupSource(question: NodeQuestion): QuestionGroupSource | undefined {
+export function legacyQuestionGroupSource(question: NodeQuestion): Exclude<QuestionGroupSource, { kind: "chat" }> | undefined {
   const source = question.source;
   if (source?.kind === "note") return { kind: "note", nodeId: source.nodeId };
   if (source?.kind === "file") return { kind: "file", sessionId: source.sessionId, path: source.path };

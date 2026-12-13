@@ -8,14 +8,18 @@
  * - 样式由 `confirmDialogCss()` 注入到 head（弹窗在 light DOM 里，Shadow DOM 的样式管不到它）；
  * - Esc = 取消，Enter = 确认，背景点击 = 取消，打开时焦点落在"确认"上。
  */
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { duplicateTitles, nodeDetail } from "./node-search.ts";
 
 export interface ConfirmDialogProps {
   title: string;
   message: string;
   confirmLabel: string;
   cancelLabel: string;
+  destructive?: boolean;
+  singleAction?: boolean;
+  children?: ReactNode;
   /**
    * 可选的**第三个**按钮（放在取消与确认之间 ✓）。
    *
@@ -58,6 +62,7 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactNode {
   const busy = props.busy === true;
   const confirmDisabled = props.confirmDisabled === true || busy;
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const descriptionId = useId();
 
   useEffect(() => {
     if (!dialogRef.current?.contains(document.activeElement)) {
@@ -87,11 +92,11 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactNode {
       event.preventDefault();
       event.stopImmediatePropagation();
       if (intent === "cancel") onCancel();
-      else onConfirm();
+      else if (!props.destructive) onConfirm();
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onCancel, onConfirm, busy, confirmDisabled]);
+  }, [onCancel, onConfirm, busy, confirmDisabled, props.destructive]);
 
   if (typeof document === "undefined") return null;
   return createPortal(
@@ -104,20 +109,22 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactNode {
         aria-modal="true"
         aria-busy={busy ? "true" : undefined}
         aria-label={props.title}
+        aria-describedby={descriptionId}
         onClick={(event) => { event.stopPropagation(); }}
       >
         <div className="kn-modal-title">{props.title}</div>
-        <div className="kn-modal-body">{props.message}</div>
+        <div className="kn-modal-body" id={descriptionId}>{props.message}</div>
+        {props.children}
         <div className="kn-modal-actions">
           {/* 「继续编辑」与「放弃修改」只在**正在写盘**时禁用 ✓；"当前存不了"不该把人困住 ✗ */}
-          <button type="button" className="kn-modal-btn" disabled={busy} onClick={onCancel}>{props.cancelLabel}</button>
+          {props.singleAction ? null : <button type="button" className="kn-modal-btn" disabled={busy} onClick={onCancel}>{props.cancelLabel}</button>}
           {props.extraLabel !== undefined && props.onExtra !== undefined ? (
             <button type="button" className="kn-modal-btn" disabled={busy} onClick={props.onExtra}>{props.extraLabel}</button>
           ) : null}
           <button
             type="button"
-            className="kn-modal-btn kn-modal-primary"
-            autoFocus
+            className={props.destructive ? "kn-modal-btn is-danger" : "kn-modal-btn kn-modal-primary"}
+            autoFocus={!props.destructive}
             disabled={confirmDisabled}
             title={confirmDisabled && !busy ? props.message : undefined}
             onClick={onConfirm}
@@ -129,4 +136,34 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactNode {
     </div>,
     document.body,
   );
+}
+
+export type PrerequisiteCandidate = { id?: string; title: string; path?: string };
+
+/** 图内与划词共用，取消、复用和新建分别有独立的出口。 */
+export function CandidateDialog({ candidates, copy, onReuse, onCreate, onCancel }: {
+  candidates: PrerequisiteCandidate[];
+  copy: { candidatesTitle: string; candidatesMessage: string; reuse: string; createAnyway: string; cancel: string };
+  onReuse(candidate: PrerequisiteCandidate): void;
+  onCreate?: (() => void) | undefined;
+  onCancel(): void;
+}): ReactNode {
+  const [selected, setSelected] = useState(0);
+  const duplicates = duplicateTitles(candidates);
+  const current = candidates[selected];
+  return <ConfirmDialog title={copy.candidatesTitle} message={copy.candidatesMessage}
+    confirmLabel={copy.reuse} cancelLabel={copy.cancel} extraLabel={copy.createAnyway}
+    onConfirm={() => { if (current) onReuse(current); }} onCancel={onCancel} onExtra={onCreate}>
+    <div className="kn-candidates" role="group" aria-label={copy.candidatesTitle}>
+      {candidates.map((candidate, index) => (
+        <button type="button" className="kn-candidate" key={candidate.id ?? index}
+          aria-pressed={selected === index} onClick={() => setSelected(index)}>
+          <span>{candidate.title}</span>
+          {duplicates.has(candidate.title) && candidate.id
+            ? <small>{nodeDetail({ ...candidate, id: candidate.id })}</small> : null}
+          <span aria-hidden="true">{selected === index ? "✓" : ""}</span>
+        </button>
+      ))}
+    </div>
+  </ConfirmDialog>;
 }

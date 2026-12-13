@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { GraphSnapshot } from "../vendor/upstream/data/types.ts";
 import type { DocumentTarget } from "./node-document-client.ts";
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
 import { makeTranslator } from "./card-model.ts";
 import { relationAddKeyIntent } from "./relation-add-keyboard.ts";
+import { duplicateTitles, nodeDetail, rankNodes } from "./node-search.ts";
 
 /**
  * 关系面板的中英文案 ✓（**原来全是硬编码中文** ✗ —— 用户实测："插件的语言没有跟随系统"✓）。
@@ -120,7 +121,7 @@ export function NoteRelations(props: {
       document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [mode]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (mode === "add") rootRef.current?.querySelector<HTMLInputElement>("input")?.focus();
   }, [mode]);
   /*
@@ -138,18 +139,30 @@ export function NoteRelations(props: {
     setMode("add");
   }, [props.addRequest]);
   const graph = props.graph;
-  const pre = graph?.edges.filter(e => e.fromId === props.nodeId) ?? [];
-  const depend = graph?.edges.filter(e => e.toId === props.nodeId) ?? [];
-  const items = (mode === "depend" ? depend : pre).map(e => graph?.nodes.find(n => n.id === (mode === "depend" ? e.fromId : e.toId))).filter(n => n !== undefined);
-  const candidates = graph?.nodes.filter(n => n.id !== props.nodeId && n.title.toLowerCase().includes(title.trim().toLowerCase()) && !pre.some(e => e.toId === n.id)).slice(0, 8) ?? [];
-  const add = async (name: string, create: boolean): Promise<void> => {
+  const { pre, depend, byId, available, duplicates } = useMemo(() => {
+    const nodes = graph?.nodes ?? [];
+    const pre = graph?.edges.filter(e => e.fromId === props.nodeId) ?? [];
+    const depend = graph?.edges.filter(e => e.toId === props.nodeId) ?? [];
+    const excluded = new Set([props.nodeId, ...pre.map(edge => edge.toId)]);
+    return {
+      pre, depend, byId: new Map(nodes.map(node => [node.id, node])),
+      available: nodes.filter(n => !excluded.has(n.id)), duplicates: duplicateTitles(nodes),
+    };
+  }, [graph, props.nodeId]);
+  const items = (mode === "depend" ? depend : pre).map(e => byId.get(mode === "depend" ? e.fromId : e.toId)).filter(n => n !== undefined);
+  const candidates = useMemo(() => mode !== "add" ? [] : title.trim()
+    ? rankNodes(available, title, 8).map(hit => hit.node)
+    : available.slice(0, 8), [available, mode, title]);
+  const add = async (name: string, create: boolean, toId?: string): Promise<void> => {
     if (busy || name.trim() === "") return;
     setBusy(true); setError("");
     try {
-      const response = await fetch(GRAPH_API_ROUTE, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "add-prerequisite", ...props.target, fromId: props.nodeId, title: name.trim(), create, snippet: snippet || props.selection?.text }) });
+      const response = await fetch(GRAPH_API_ROUTE, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "add-prerequisite", ...props.target, fromId: props.nodeId, toId, title: name.trim(), create, snippet: snippet || props.selection?.text }) });
       const result = await response.json();
       if (!response.ok || result.ok !== true) throw new Error(result.error?.message ?? t("relFailed"));
-      props.onChanged?.(); setMode("pre"); setTitle(""); setSnippet("");
+      props.onChanged?.();
+      setMode(current => current === "add" ? "pre" : current);
+      setTitle(""); setSnippet("");
     } catch (e) { setError(e instanceof Error ? e.message : t("relFailed")); }
     finally { setBusy(false); }
   };
@@ -195,8 +208,11 @@ export function NoteRelations(props: {
             if (intent === "create") void add(title.trim(), true);
           }}
         />
-        {candidates.map(n => <button type="button" key={n.id} disabled={busy} onClick={() => { void add(n.title, false); }}>{n.title}</button>)}
-        <button type="button" disabled={busy || !title.trim()} onClick={() => { void add(title, true); }}>{busy ? t("relAdding") : t("relCreate", { title: title.trim() })}</button>
+        {candidates.map(n => <button type="button" className="kn-relation-choice" key={n.id} disabled={busy}
+          onClick={() => { void add(n.title, false, n.id); }}>
+          <span>{n.title}</span>{duplicates.has(n.title) ? <small>{nodeDetail(n)}</small> : null}
+        </button>)}
+        {title.trim() ? <button className="kn-relation-create" type="button" disabled={busy || !title.trim()} onClick={() => { void add(title, true); }}>{busy ? t("relAdding") : t("relCreate", { title: title.trim() })}</button> : null}
       </> : <>
         {items.length ? items.map(n => (
           /*
@@ -222,7 +238,7 @@ export function NoteRelations(props: {
               * 标签是**装饰性**的 ✓（`aria-hidden`）⇒ 按钮的无障碍名字仍然只有节点标题 ✓
               * （读屏听到"打开「克隆」"就够 ✓；理解状态另有编辑器头部那个真正的按钮承担 ✓）。
               */}
-            {n!.title}{props.understanding?.[n!.id] === true ? <span className="kn-note-relation-understood" aria-hidden="true"><span className="kn-note-relation-understood-dot" />{t("understood")}</span> : null}
+            {n!.title}{duplicates.has(n.title) ? <small>{nodeDetail(n)}</small> : null}{props.understanding?.[n!.id] === true ? <span className="kn-note-relation-understood" aria-hidden="true"><span className="kn-note-relation-understood-dot" />{t("understood")}</span> : null}
           </button>
         )) : <div className="kn-editor-dim">{t("relEmpty")}</div>}
         {/* **「＋ 添加前置」入口** ✓：只在「前置」弹窗里出现 ✓（标题栏不再放它 ✓） */}

@@ -1,5 +1,5 @@
 import path, { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { link, mkdir, open, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { existsSync } from "node:fs";
@@ -595,10 +595,8 @@ function readQuestionSource(input) {
 function readQuestionGroupSource(input) {
 	if (!input || typeof input !== "object") return void 0;
 	const value = input;
-	if (value.kind === "chat" || value.kind === "file") {
-		if (!isNonempty(value.sessionId, 300)) return void 0;
-	}
 	if (value.kind === "chat") {
+		if (!isNonempty(value.sessionId, 300)) return void 0;
 		if (isNonempty(value.messageKey, 500) && (value.seq === void 0 || isIndex(value.seq, 0))) return {
 			kind: "chat",
 			sessionId: value.sessionId,
@@ -612,6 +610,7 @@ function readQuestionGroupSource(input) {
 		nodeId: value.nodeId
 	} : void 0;
 	if (value.kind === "file") {
+		if (!isNonempty(value.sessionId, 300)) return void 0;
 		if (isNonempty(value.path, 4096) && !/[\\:]/.test(value.path) && value.path.split("/").every((part) => part !== "" && part !== "." && part !== "..") && (value.line === void 0 || isIndex(value.line, 1))) return {
 			kind: "file",
 			sessionId: value.sessionId,
@@ -1082,8 +1081,13 @@ function stamp(now) {
 async function writeAtomic(target, text) {
 	await mkdir(dirname(target), { recursive: true });
 	const tmp = `${target}.tmp-${`${process.pid}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`}`;
-	await writeFile(tmp, text, "utf8");
-	await rename(tmp, target);
+	try {
+		await writeFile(tmp, text, "utf8");
+		await rename(tmp, target);
+	} catch (error) {
+		await unlink(tmp).catch(() => void 0);
+		throw error;
+	}
 }
 /**
 * **同一库内串行化**的写入队列（按库根 key ✓）。
@@ -1101,7 +1105,7 @@ const writeQueues = /* @__PURE__ */ new Map();
 * @returns 任务结果 ✓。
 */
 async function withLibraryWrite(root, task) {
-	const key = resolve(root);
+	const key = process.platform === "win32" ? resolve(root).toLowerCase() : resolve(root);
 	const run = (writeQueues.get(key) ?? Promise.resolve()).then(task, task);
 	const guarded = run.catch(() => void 0);
 	writeQueues.set(key, guarded);
@@ -1148,8 +1152,8 @@ async function readLibrary(root, options = {}) {
 	let names = [];
 	try {
 		names = (await readdir(nodesDir)).filter((name) => name.toLowerCase().endsWith(".md"));
-	} catch {
-		names = [];
+	} catch (error) {
+		if (error.code !== "ENOENT") throw error;
 	}
 	const files = await mapLimit([...names].sort(), 8, async (name) => {
 		const abs = join(nodesDir, name);
@@ -1186,15 +1190,15 @@ async function readLibrary(root, options = {}) {
 			...adopted ? { adopted: true } : {}
 		});
 	}
-	const graph = await readJson(join(base, V3_GRAPH_FILE));
+	const graph = await readGraph(base);
 	return {
 		root: base,
 		libraryId: typeof manifest.libraryId === "string" ? manifest.libraryId : "",
 		title: typeof manifest.title === "string" ? manifest.title : "",
 		createdAt: typeof manifest.createdAt === "string" ? manifest.createdAt : "",
 		nodes,
-		edges: Array.isArray(graph?.edges) ? graph.edges : [],
-		graphRevision: typeof graph?.revision === "number" ? graph.revision : 0
+		edges: graph.edges,
+		graphRevision: graph.revision
 	};
 }
 const nodeIndexes = /* @__PURE__ */ new Map();
@@ -1485,13 +1489,17 @@ async function checkLibraryFormat(root) {
 	if (typeof formatVersion === "number") return {
 		ok: false,
 		code: "unsupported_format",
-		message: `这个知识库是老格式（formatVersion=${formatVersion}），当前版本只支持新格式：一节点一个 markdown（library.json 里 formatVersion: 3）。请把 ${base} 整个删掉，然后在面板里点「知识库图谱」重新创建。`
+		message: unsupportedLibraryMessage(base, formatVersion)
 	};
 	return {
 		ok: false,
 		code: "unsupported_format",
 		message: `${V3_LIBRARY_FILE} 里没有 formatVersion：${base}`
 	};
+}
+/** 旧版或高版本库可能包含唯一一份笔记，保留原目录。 */
+function unsupportedLibraryMessage(base, version) {
+	return `当前插件支持 v3，${base} 使用 v${version}。请保留原库，用兼容版本打开，或在空工作区创建新库。`;
 }
 /**
 * 初始化一个 v3 库（空库）。
@@ -1502,6 +1510,9 @@ async function checkLibraryFormat(root) {
 */
 async function createLibrary$1(root, title, now = Date.now()) {
 	const base = assertRoot(root);
+	return withLibraryWrite(base, () => initializeLibrary(base, title, now));
+}
+async function initializeLibrary(base, title, now) {
 	if (await exists(join(base, "library.json"))) return {
 		ok: false,
 		code: "already_library",
@@ -1533,20 +1544,30 @@ async function createLibrary$1(root, title, now = Date.now()) {
 	}
 	const libraryId = ulid(now);
 	const libraryTitle = typeof title === "string" && title.trim() !== "" ? title.trim() : base.split(/[\\/]/).pop() ?? "知识库";
-	await mkdir(join(base, V3_NODES_DIR), { recursive: true });
-	await writeAtomic(join(base, V3_LIBRARY_FILE), `${JSON.stringify({
-		format: "knowledgenet-library",
-		formatVersion: 3,
-		libraryId,
-		title: libraryTitle,
-		createdAt: stamp(now),
-		storage: "single-file-markdown"
-	}, null, 2)}\n`);
-	await writeAtomic(join(base, V3_GRAPH_FILE), `${JSON.stringify({
-		formatVersion: 3,
-		revision: 1,
-		edges: []
-	}, null, 2)}\n`);
+	try {
+		if (entries.includes("graph.json")) await readGraph(base);
+		else await writeFile(join(base, V3_GRAPH_FILE), JSON.stringify({
+			formatVersion: 3,
+			revision: 1,
+			edges: []
+		}, null, 2) + "\n", { flag: "wx" });
+		await mkdir(join(base, V3_NODES_DIR), { recursive: true });
+		const manifest = {
+			format: "knowledgenet-library",
+			formatVersion: 3,
+			libraryId,
+			title: libraryTitle,
+			createdAt: stamp(now),
+			storage: "single-file-markdown"
+		};
+		await writeAtomic(join(base, V3_LIBRARY_FILE), JSON.stringify(manifest, null, 2) + "\n");
+	} catch (error) {
+		return {
+			ok: false,
+			code: "write_failed",
+			message: error instanceof Error ? error.message : String(error)
+		};
+	}
 	return {
 		ok: true,
 		root: base,
@@ -1554,15 +1575,45 @@ async function createLibrary$1(root, title, now = Date.now()) {
 		title: libraryTitle
 	};
 }
-/** 在 `Nodes/` 下为标题挑一个不冲突的文件名（`标题.md` → `标题-2.md` → …） */
-async function pickFileName(base, title) {
+/** 在完整内容写好后独占发布文件。不能先检查路径再 rename，两个并发请求会互相覆盖。 */
+async function createNoteFile(base, title, text) {
 	const stem = fileNameFromTitle(title);
 	const nodesDir = join(base, V3_NODES_DIR);
-	for (let n = 1; n < 1e3; n += 1) {
-		const candidate = n === 1 ? `${stem}.md` : `${stem}-${n}.md`;
-		if (!await exists(join(nodesDir, candidate))) return candidate;
+	await mkdir(nodesDir, { recursive: true });
+	const tmp = join(nodesDir, `.kn-${ulid(Date.now())}.tmp`);
+	const file = await open(tmp, "wx");
+	let canLink = true;
+	try {
+		try {
+			await file.writeFile(text);
+		} finally {
+			await file.close();
+		}
+		for (let n = 1;; n += 1) {
+			const name = n === 1 ? `${stem}.md` : `${stem}-${n}.md`;
+			const target = join(nodesDir, name);
+			try {
+				if (canLink) try {
+					await link(tmp, target);
+				} catch (error) {
+					if (![
+						"EPERM",
+						"ENOSYS",
+						"ENOTSUP",
+						"EOPNOTSUPP",
+						"EXDEV"
+					].includes(error.code ?? "")) throw error;
+					canLink = false;
+				}
+				if (!canLink) await writeFile(target, text, { flag: "wx" });
+				return `${V3_NODES_DIR}/${name}`;
+			} catch (error) {
+				if (error.code !== "EEXIST") throw error;
+			}
+		}
+	} finally {
+		await unlink(tmp).catch(() => void 0);
 	}
-	return `${stem}-${Date.now()}.md`;
 }
 /**
 * 新建一个节点（= 写一个 markdown）。
@@ -1573,10 +1624,11 @@ async function pickFileName(base, title) {
 */
 async function createNode$1(root, input, now = Date.now()) {
 	const base = assertRoot(root);
-	if (await readLibrary(base) === void 0) return {
+	const format = await checkLibraryFormat(base);
+	if (!format.ok) return {
 		ok: false,
 		code: "not_library",
-		message: `这里还不是 v3 知识库：${base}`
+		message: format.message
 	};
 	const title = input.title.trim();
 	if (title === "") return {
@@ -1590,15 +1642,13 @@ async function createNode$1(root, input, now = Date.now()) {
 		message: "节点标题过长（上限 120 字）"
 	};
 	const id = ulid(now);
-	const fileName = await pickFileName(base, title);
 	const meta = {
 		...emptyMeta(stamp(now), id, title),
 		...input.status !== void 0 && input.status !== "" ? { status: input.status } : {},
 		...input.aliases !== void 0 ? { aliases: input.aliases } : {}
 	};
 	const text = composeDocument(meta, input.note ?? "");
-	const relativePath = `${V3_NODES_DIR}/${fileName}`;
-	await writeAtomic(join(base, relativePath), text);
+	const relativePath = await createNoteFile(base, title, text);
 	updateNodeIndexEntry(base, {
 		id,
 		relativePath
@@ -1688,14 +1738,14 @@ async function writeNoteLocked(base, input, now) {
 	};
 	const abs = join(base, node.relativePath);
 	const current = await readFile(abs, "utf8");
-	if (typeof input.expectedHash === "string" && input.expectedHash !== "" && contentHash(current) !== input.expectedHash) return {
+	if (contentHash(current) !== node.hash) return {
 		ok: false,
 		code: "conflict",
 		message: "磁盘上的内容在你读取之后被改过，为避免覆盖，本次写入已拒绝",
 		actualHash: contentHash(current)
 	};
 	const parsed = parseDocument(current);
-	const id = isUlid(parsed.meta.id) ? parsed.meta.id : node.id.startsWith("adopted-") ? ulid(now) : parsed.meta.id;
+	const id = node.id.startsWith("adopted-") ? ulid(now) : node.id;
 	const meta = {
 		...parsed.meta,
 		id,
@@ -1707,11 +1757,17 @@ async function writeNoteLocked(base, input, now) {
 	};
 	const text = composeDocument(meta, input.text);
 	if (id !== node.id) {
+		const graph = await readGraph(base);
 		await copyUnderstandingIdentity(base, node.id, id);
 		await copyConversationIdentity(base, node.id, id);
 		await copyQuestionIdentity(base, node.id, id);
-	}
-	await writeAtomic(abs, text);
+		await commitNodeAndGraph(base, graph, graph.edges.map((edge) => edge.fromId === node.id || edge.toId === node.id ? {
+			...edge,
+			fromId: edge.fromId === node.id ? id : edge.fromId,
+			toId: edge.toId === node.id ? id : edge.toId
+		} : edge), () => writeAtomic(abs, text));
+		invalidateNodeIndex(base, node.id);
+	} else await writeAtomic(abs, text);
 	const normalizedBody = parseDocument(text).body;
 	updateNodeIndexEntry(base, {
 		id,
@@ -1733,13 +1789,54 @@ async function writeNoteLocked(base, input, now) {
 		}
 	};
 }
-/** 读 graph.json（缺文件时给一个空图） */
+/** 只有文件不存在时才视为空图。损坏、无权读取或格式不兼容时必须保留原文件。 */
 async function readGraph(base) {
-	const graph = await readJson(join(base, V3_GRAPH_FILE));
+	let text;
+	try {
+		text = await readFile(join(base, V3_GRAPH_FILE), "utf8");
+	} catch (error) {
+		if (error.code === "ENOENT") return {
+			revision: 0,
+			edges: []
+		};
+		throw error;
+	}
+	let graph;
+	try {
+		graph = JSON.parse(text.replace(/^\uFEFF/, ""));
+	} catch {
+		throw new Error("graph.json 无法解析，请检查文件内容");
+	}
+	if (!Array.isArray(graph?.edges) || graph.formatVersion !== void 0 && graph.formatVersion !== 3 || graph.revision !== void 0 && !Number.isSafeInteger(graph.revision) || graph.edges.some((edge) => typeof edge?.id !== "string" || typeof edge.fromId !== "string" || typeof edge.toId !== "string")) throw new Error("graph.json 的格式或版本不正确，已停止读写关系");
 	return {
-		revision: typeof graph?.revision === "number" ? graph.revision : 0,
-		edges: Array.isArray(graph?.edges) ? graph.edges : []
+		...graph,
+		revision: graph.revision ?? 0
 	};
+}
+function writeGraph(base, graph) {
+	return writeAtomic(join(base, V3_GRAPH_FILE), JSON.stringify({
+		formatVersion: 3,
+		...graph
+	}, null, 2) + "\n");
+}
+/** 在库写队列内执行。关系写入失败时保留原笔记，笔记操作失败时恢复关系。 */
+async function commitNodeAndGraph(base, graph, edges, commit) {
+	if (edges.length === graph.edges.length && edges.every((edge, index) => edge === graph.edges[index])) return commit();
+	const next = {
+		...graph,
+		revision: graph.revision + 1,
+		edges
+	};
+	await writeGraph(base, next);
+	try {
+		await commit();
+	} catch (error) {
+		if (JSON.stringify(await readGraph(base)) === JSON.stringify({
+			formatVersion: 3,
+			...next
+		})) await writeGraph(base, graph);
+		throw error;
+	}
 }
 /**
 * 加一条前置关系：A → B（B 是 A 的前置）。
@@ -1777,17 +1874,19 @@ async function addEdge$1(root, input, now = Date.now()) {
 		created: false
 	};
 	const reachable = (start, target) => {
+		const outgoing = /* @__PURE__ */ new Map();
+		for (const edge of graph.edges) {
+			const dest = outgoing.get(edge.fromId);
+			if (dest) dest.push(edge.toId);
+			else outgoing.set(edge.fromId, [edge.toId]);
+		}
 		const seen = new Set([start]);
 		const queue = [start];
-		while (queue.length > 0) {
-			const current = queue.shift();
-			for (const edge of graph.edges) {
-				if (edge.fromId !== current) continue;
-				if (edge.toId === target) return true;
-				if (!seen.has(edge.toId)) {
-					seen.add(edge.toId);
-					queue.push(edge.toId);
-				}
+		for (let cursor = 0; cursor < queue.length; cursor++) for (const next of outgoing.get(queue[cursor]) ?? []) {
+			if (next === target) return true;
+			if (!seen.has(next)) {
+				seen.add(next);
+				queue.push(next);
 			}
 		}
 		return false;
@@ -1805,11 +1904,11 @@ async function addEdge$1(root, input, now = Date.now()) {
 		...input.description !== void 0 && input.description !== "" ? { description: input.description } : {},
 		...input.source !== void 0 ? { source: input.source } : {}
 	};
-	await writeAtomic(join(base, V3_GRAPH_FILE), `${JSON.stringify({
-		formatVersion: 3,
+	await writeGraph(base, {
+		...graph,
 		revision: graph.revision + 1,
 		edges: [...graph.edges, edge]
-	}, null, 2)}\n`);
+	});
 	return {
 		ok: true,
 		edge,
@@ -1832,11 +1931,11 @@ async function removeEdge$1(root, edgeId) {
 		message: "没有找到这条关系"
 	};
 	const edges = graph.edges.filter((item) => item.id !== edgeId);
-	await writeAtomic(join(base, V3_GRAPH_FILE), `${JSON.stringify({
-		formatVersion: 3,
+	await writeGraph(base, {
+		...graph,
 		revision: graph.revision + 1,
 		edges
-	}, null, 2)}\n`);
+	});
 	return {
 		ok: true,
 		removed: edge
@@ -1867,15 +1966,13 @@ async function removeNode(root, input) {
 		code: "node_missing",
 		message: "没有找到这个知识点"
 	};
-	await unlink(join(base, node.relativePath)).catch(() => void 0);
-	invalidateNodeIndex(base, node.id);
+	const abs = join(base, node.relativePath);
 	const graph = await readGraph(base);
-	const edges = graph.edges.filter((edge) => edge.fromId !== node.id && edge.toId !== node.id);
-	if (edges.length !== graph.edges.length) await writeAtomic(join(base, V3_GRAPH_FILE), `${JSON.stringify({
-		formatVersion: 3,
-		revision: graph.revision + 1,
-		edges
-	}, null, 2)}\n`);
+	await commitNodeAndGraph(base, graph, graph.edges.filter((edge) => edge.fromId !== node.id && edge.toId !== node.id), async () => {
+		if (contentHash(await readFile(abs, "utf8")) !== (input.expectedHash ?? node.hash)) throw new Error("笔记已更改，已取消删除");
+		await unlink(abs);
+	});
+	invalidateNodeIndex(base, node.id);
 	return {
 		ok: true,
 		id: node.id,
@@ -1935,7 +2032,7 @@ function toKnowledgeNode(node) {
 		noteHash: node.hash
 	};
 }
-function toDependencyEdge(edge, index, nodes) {
+function toDependencyEdge(edge, index, nodeIds) {
 	const at = Date.now() + index;
 	return {
 		id: edge.id,
@@ -1945,7 +2042,7 @@ function toDependencyEdge(edge, index, nodes) {
 		relationType: edge.type ?? "prerequisite",
 		createdAt: at,
 		updatedAt: at,
-		missing: !nodes.some((node) => node.id === edge.toId),
+		missing: !nodeIds.has(edge.toId),
 		...edge.source === void 0 ? {} : { source: edge.source }
 	};
 }
@@ -2008,7 +2105,8 @@ async function loadV3Library(root, withNotes = false) {
 	const library = await readLibrary(root, { withNotes });
 	if (library === void 0) return void 0;
 	const nodes = library.nodes.map(toKnowledgeNode);
-	const edges = library.edges.map((edge, index) => toDependencyEdge(edge, index, library.nodes));
+	const ids = new Set(nodes.map((node) => node.id));
+	const edges = library.edges.map((edge, index) => toDependencyEdge(edge, index, ids));
 	const snapshot = {
 		revision: library.graphRevision,
 		nodes,
@@ -2036,27 +2134,10 @@ const CLIENT_DIAG_LIMIT = 32;
 const SCAN_LOG_LIMIT = 8;
 /** 记录一次隔离判定（最新的在前，最多 ISOLATION_LOG_LIMIT 条） */
 function recordIsolation(entry) {
-	const full = {
+	patchRuntimeStatus({ isolation: [{
 		at: Date.now(),
 		...entry
-	};
-	current = {
-		api: current?.api ?? {
-			path: "",
-			registered: false
-		},
-		prompts: current?.prompts ?? {
-			section: false,
-			perAgent: false
-		},
-		startedAt: current?.startedAt ?? Date.now(),
-		probes: current?.probes ?? [],
-		clientDiag: current?.clientDiag ?? [],
-		scans: current?.scans ?? [],
-		isolation: [full, ...current?.isolation ?? []].slice(0, ISOLATION_LOG_LIMIT),
-		docReads: current?.docReads ?? [],
-		noteApi: current?.noteApi ?? []
-	};
+	}, ...current?.isolation ?? []].slice(0, ISOLATION_LOG_LIMIT) });
 }
 /** 隔离留痕的环形缓冲长度 */
 const ISOLATION_LOG_LIMIT = 8;
@@ -2089,105 +2170,25 @@ function patchRuntimeStatus(patch) {
 }
 /** 记录一次路由请求（最新的在前，最多 PROBE_LOG_LIMIT 条） */
 function recordProbe(entry) {
-	current = {
-		api: current?.api ?? {
-			path: "",
-			registered: false
-		},
-		prompts: current?.prompts ?? {
-			section: false,
-			perAgent: false
-		},
-		startedAt: current?.startedAt ?? Date.now(),
-		probes: [entry, ...current?.probes ?? []].slice(0, PROBE_LOG_LIMIT),
-		clientDiag: current?.clientDiag ?? [],
-		scans: current?.scans ?? [],
-		isolation: current?.isolation ?? [],
-		docReads: current?.docReads ?? [],
-		noteApi: current?.noteApi ?? []
-	};
+	patchRuntimeStatus({ probes: [entry, ...current?.probes ?? []].slice(0, PROBE_LOG_LIMIT) });
 }
 /** 记录一次客户端诊断（最新的在前，最多 CLIENT_DIAG_LIMIT 条） */
 function recordClientDiag(entry) {
-	current = {
-		api: current?.api ?? {
-			path: "",
-			registered: false
-		},
-		prompts: current?.prompts ?? {
-			section: false,
-			perAgent: false
-		},
-		startedAt: current?.startedAt ?? Date.now(),
-		probes: current?.probes ?? [],
-		clientDiag: [entry, ...current?.clientDiag ?? []].slice(0, CLIENT_DIAG_LIMIT),
-		scans: current?.scans ?? [],
-		isolation: current?.isolation ?? [],
-		docReads: current?.docReads ?? [],
-		noteApi: current?.noteApi ?? []
-	};
+	patchRuntimeStatus({ clientDiag: [entry, ...current?.clientDiag ?? []].slice(0, CLIENT_DIAG_LIMIT) });
 }
 /** 记录一次库扫描指标（最新的在前，最多 SCAN_LOG_LIMIT 条） */
 function recordScan(entry) {
-	current = {
-		api: current?.api ?? {
-			path: "",
-			registered: false
-		},
-		prompts: current?.prompts ?? {
-			section: false,
-			perAgent: false
-		},
-		startedAt: current?.startedAt ?? Date.now(),
-		probes: current?.probes ?? [],
-		clientDiag: current?.clientDiag ?? [],
-		scans: [entry, ...current?.scans ?? []].slice(0, SCAN_LOG_LIMIT),
-		isolation: current?.isolation ?? [],
-		docReads: current?.docReads ?? [],
-		noteApi: current?.noteApi ?? []
-	};
+	patchRuntimeStatus({ scans: [entry, ...current?.scans ?? []].slice(0, SCAN_LOG_LIMIT) });
 }
 /** 记录一次**读节点正文**的分阶段指标（最新的在前，最多 DOC_READ_LOG_LIMIT 条 ✓） */
 function recordDocRead(entry) {
-	current = {
-		api: current?.api ?? {
-			path: "",
-			registered: false
-		},
-		prompts: current?.prompts ?? {
-			section: false,
-			perAgent: false
-		},
-		startedAt: current?.startedAt ?? Date.now(),
-		probes: current?.probes ?? [],
-		clientDiag: current?.clientDiag ?? [],
-		scans: current?.scans ?? [],
-		isolation: current?.isolation ?? [],
-		docReads: [entry, ...current?.docReads ?? []].slice(0, DOC_READ_LOG_LIMIT),
-		noteApi: current?.noteApi ?? []
-	};
+	patchRuntimeStatus({ docReads: [entry, ...current?.docReads ?? []].slice(0, DOC_READ_LOG_LIMIT) });
 }
 /** 读正文指标的环形缓冲长度 ✓ */
 const DOC_READ_LOG_LIMIT = 16;
 /** 记录一次**正文接口端到端**指标（最新的在前，最多 NOTE_API_LOG_LIMIT 条 ✓） */
 function recordNoteApi(entry) {
-	current = {
-		api: current?.api ?? {
-			path: "",
-			registered: false
-		},
-		prompts: current?.prompts ?? {
-			section: false,
-			perAgent: false
-		},
-		startedAt: current?.startedAt ?? Date.now(),
-		probes: current?.probes ?? [],
-		clientDiag: current?.clientDiag ?? [],
-		scans: current?.scans ?? [],
-		isolation: current?.isolation ?? [],
-		docReads: current?.docReads ?? [],
-		noteApi: [entry, ...current?.noteApi ?? []].slice(0, NOTE_API_LOG_LIMIT)
-	};
+	patchRuntimeStatus({ noteApi: [entry, ...current?.noteApi ?? []].slice(0, NOTE_API_LOG_LIMIT) });
 }
 /** 正文接口指标的环形缓冲长度 ✓ */
 const NOTE_API_LOG_LIMIT = 16;
@@ -2207,6 +2208,17 @@ function runtimeStatus() {
 *
 * 一个 DSH 工作区 = 一个知识库；插件**没有**全局「当前库」单例，一切以调用方会话为准。
 */
+var UnsupportedLibraryError = class extends Error {
+	code = "unsupported_format";
+	detail;
+	constructor(root, version) {
+		super(unsupportedLibraryMessage(root, version));
+		this.detail = {
+			kind: "legacy_library",
+			formatVersion: version
+		};
+	}
+};
 const NOT_FOUND_HINT = "没有找到知识库：请把「含 library.json 的知识库根目录」作为当前 DSH 工作区打开，或在本插件的 cordis.patch.yml 配置里写 libraryRoot。";
 /** 标记「这是找不到库」而不是「找不到某个节点」，工具的报错码据此区分 */
 const LIBRARY_DETAIL = { kind: "library" };
@@ -2327,10 +2339,7 @@ async function loadLibrary(root, options = {}) {
 			return v3;
 		}
 		const legacy = await readLegacyManifest(root);
-		if (legacy !== void 0) throw new RepositoryError("unsupported_format", `这个知识库是老格式（formatVersion=${legacy}），当前版本只支持新格式：一节点一个 markdown（library.json 里 formatVersion: 3）。请把 ${root} 整个删掉，然后在面板里点「知识库图谱」重新创建。`, {
-			kind: "legacy_library",
-			formatVersion: legacy
-		});
+		if (legacy !== void 0) throw new UnsupportedLibraryError(root, legacy);
 		throw new RepositoryError("not_found", `这里还不是知识库：${root}`, {
 			kind: "library_missing",
 			createPath: root
@@ -2484,7 +2493,7 @@ async function createLibrary(root, title) {
 	const created = await createLibrary$1(trimmed, title);
 	if (!created.ok) return {
 		ok: false,
-		code: created.code === "already_library" ? "already_exists" : created.code,
+		code: created.code === "already_library" ? "already_exists" : created.code === "invalid_root" || created.code === "not_empty" ? created.code : "write_failed",
 		message: created.message
 	};
 	lastRoot = created.root;
@@ -3698,7 +3707,7 @@ async function addEvidence(vfs, nodeRel, nodeId, edgeId, input) {
 * 写操作（P1）：建前置知识、写笔记。
 *
 * 三条纪律，全部照抄上游已有的判断，不另起一套：
-* 1. **查重优先**：先 `findExactMatch`，再 `findSimilar`；没有明确要求新建时**不擅自建点**，
+* 1. **查重优先**：先 `exactTargets`，再 `findSimilar`；没有明确要求新建时**不擅自建点**，
 *    把候选交回给模型/用户决定——知识库里最贵的不是存储，而是同义节点。
 * 2. **成环一律拒绝**：写之前用 `findCycleIfLinked` 算一遍，写之后上游 `addEdge` 还会再挡一次。
 * 3. **绝不静默覆盖**：节点元数据与笔记都走修订号/哈希守卫；冲突时返回可读原因和磁盘上的最新修订号，
@@ -3775,8 +3784,9 @@ async function createNodeFromUi(context, input) {
 			message: "名称太长了（最多 120 字）"
 		}
 	};
-	if (context.library.storage === "v3") {
-		const made = await createNode$1(context.library.root, { title });
+	if (typeof context === "string" || context.library.storage === "v3") {
+		const root = typeof context === "string" ? context : context.library.root;
+		const made = await createNode$1(root, { title });
 		if (!made.ok) return {
 			ok: false,
 			error: {
@@ -3784,7 +3794,7 @@ async function createNodeFromUi(context, input) {
 				message: made.message
 			}
 		};
-		invalidateLibrary(context.library.root);
+		invalidateLibrary(root);
 		return {
 			ok: true,
 			node: {
@@ -3814,6 +3824,11 @@ async function createNodeFromUi(context, input) {
 		};
 	}
 }
+/** 标题和别名沿用上游精确匹配规则，多个结果必须由调用方明确选择。 */
+function exactTargets(context, title) {
+	const key = searchKey(title);
+	return key ? context.snapshot.nodes.filter((node) => searchKey(node.title) === key || node.aliases.some((alias) => searchKey(alias) === key)) : [];
+}
 async function addPrerequisite(context, input, options = {}) {
 	const title = normalizeTitle(input.title ?? "");
 	if (title === "") return {
@@ -3835,7 +3850,28 @@ async function addPrerequisite(context, input, options = {}) {
 			message: "无法确定归属节点：请先 kn_enter_node 进入当前学习节点，或用 fromId/fromPath 指定；知识库里也可以先建一个学习目标（goals）。"
 		}
 	};
-	const exact = findExactMatch(context.snapshot, title);
+	const matches = input.toId === void 0 ? exactTargets(context, title) : [];
+	if (matches.length > 1) {
+		const candidates = matches.filter((node) => node.id !== from.id).map(summarizeNode);
+		return {
+			ok: !input.create,
+			created: false,
+			from: summarizeNode(from),
+			candidates,
+			error: {
+				code: "ambiguous_target",
+				message: `多个知识点匹配「${title}」，请从候选列表中选择具体节点。`
+			}
+		};
+	}
+	const exact = input.toId === void 0 ? matches[0] : context.snapshot.nodes.find((node) => node.id === input.toId);
+	if (input.toId !== void 0 && !exact) return {
+		ok: false,
+		error: {
+			code: "target_missing",
+			message: "选中的前置节点已不存在，请刷新后重新选择。"
+		}
+	};
 	if (exact !== void 0 && exact.id === from.id) return {
 		ok: false,
 		error: {
@@ -3849,8 +3885,9 @@ async function addPrerequisite(context, input, options = {}) {
 		relativePath: exact.relativePath
 	};
 	let created = false;
+	let createdHash;
 	if (target === void 0) {
-		const similar = findSimilar(context.snapshot, title, 5);
+		const similar = findSimilar(context.snapshot, title, 6).filter((node) => node.id !== from.id).slice(0, 5);
 		if (input.create !== true && similar.length > 0) return {
 			ok: true,
 			from: summarizeNode(from),
@@ -3864,6 +3901,7 @@ async function addPrerequisite(context, input, options = {}) {
 		const made = context.library.storage === "v3" ? await (async () => {
 			const created = await createNode$1(context.library.root, { title });
 			if (!created.ok) throw new Error(`v3 建点失败：${created.code} ${created.message}`);
+			createdHash = created.node.hash;
 			return {
 				nodeId: created.node.id,
 				title: created.node.title,
@@ -3896,7 +3934,7 @@ async function addPrerequisite(context, input, options = {}) {
 			...typeof input.evidence?.snippet === "string" && input.evidence.snippet.trim() !== "" ? { source: {
 				snippet: input.evidence.snippet.slice(0, 2e3),
 				question: input.evidence?.question ?? "",
-				...input.evidence?.messageId === void 0 ? {} : { messageId: input.evidence.messageId },
+				...input.evidence?.messageId == null ? {} : { messageId: input.evidence.messageId },
 				at: Date.now()
 			} } : {}
 		});
@@ -3913,7 +3951,8 @@ async function addPrerequisite(context, input, options = {}) {
 			ok: true,
 			from: summarizeNode(from),
 			created,
-			node: {
+			...options.captureHash && createdHash ? { createdHash } : {},
+			node: exact ? summarizeNode(exact) : {
 				id: target.id,
 				title: target.title,
 				path: target.relativePath,
@@ -4880,7 +4919,10 @@ function createModelTools(config, state = new LearningState()) {
 					const root = await resolveLibraryRoot(sessionCwdOf(exec), config.libraryRoot);
 					const sessionId = modelSessionId(exec);
 					const exact = sessionId ? state.focus(sessionId, root) : void 0;
-					const ui = exact ?? (sessionId ? state.focusAny(sessionId) : void 0);
+					const ui = exact ? {
+						...exact,
+						root
+					} : sessionId ? state.focusAny(sessionId) : void 0;
 					const uiRoot = exact ? root : ui?.root;
 					const entry = sessionId ? state.entry(sessionId, root, session) : void 0;
 					const history = learningFocusOf(session) ?? currentIdOf(session);
@@ -5073,20 +5115,26 @@ function createTools(config = {}, state = new LearningState()) {
 							}
 						};
 					}
-					const result = await addPrerequisite(context, {
-						title: String(args.title ?? ""),
-						fromId: args.fromId,
-						fromPath: args.fromPath,
-						create: args.create === true,
-						relationType: args.relationType,
-						description: args.description,
-						evidence: {
-							sessionId,
-							messageId: args.messageId ?? null,
-							snippet: args.snippet,
-							question: args.question ?? null
-						}
-					}, { currentId: currentIdOf(sessionOf(exec)) });
+					const result = await withLibraryWrite(context.library.root, async () => {
+						const library = await loadLibrary(context.library.root, { refresh: true });
+						return addPrerequisite({
+							library,
+							snapshot: library.snapshot
+						}, {
+							title: String(args.title ?? ""),
+							fromId: args.fromId,
+							fromPath: args.fromPath,
+							create: args.create === true,
+							relationType: args.relationType,
+							description: args.description,
+							evidence: {
+								sessionId,
+								messageId: args.messageId ?? null,
+								snippet: args.snippet,
+								question: args.question ?? null
+							}
+						}, { currentId: currentIdOf(sessionOf(exec)) });
+					});
 					if (result.ok === true) await refreshQuietly(context.library.root);
 					return {
 						...result,
@@ -5345,8 +5393,15 @@ function createTools(config = {}, state = new LearningState()) {
 						}
 					};
 					for (const item of items) {
-						const hit = search(context.snapshot, item.title, 3).exact;
-						if (hit !== null) item.existingNodeId = hit.id;
+						const matches = exactTargets(context, item.title);
+						if (matches.length > 1) return {
+							ok: false,
+							error: {
+								code: "ambiguous_target",
+								message: `「${item.title}」匹配多个节点，请先在图谱中指定要关联的节点。`
+							}
+						};
+						if (matches[0]) item.existingNodeId = matches[0].id;
 					}
 					const sessionId = exec?.agent?.id ?? null;
 					const plan = {
@@ -5535,13 +5590,8 @@ async function removeNodeFolder(input, now = /* @__PURE__ */ new Date()) {
 //#endregion
 //#region src/host/graph-edit.ts
 /**
-* 界面上的**图上编辑**：右键节点加前置、右键连线删依赖。
-*
-* 两条都复用上游已有的写入口，不自己动关系文件格式：
-* - 加前置：`mutate.ts` 的 `addPrerequisite`（标题精确命中就复用已有节点；相近候选会返回 candidates，
-*   由界面问用户"复用还是新建"——不擅自建重复节点）；
-* - 删依赖：`data/v2/relations.ts` 的 `removeEdge`（走 `relations.json` 的原子替换 + 修订号/内容哈希守卫，
-*   磁盘被外部改过就拒绝覆盖，与工具侧写笔记同一套保护）。
+* 图谱编辑与提案操作。添加前置时优先使用界面选定的节点 ID，同名候选交给用户选择。
+* v3 关系由 store.ts 管理，旧版文件夹库走上游 v2 接口。
 */
 /**
 * 右键节点 → 在这个节点下加一条前置（A → B，B 是 A 的前置）。
@@ -5551,7 +5601,7 @@ async function removeNodeFolder(input, now = /* @__PURE__ */ new Date()) {
 * @param input - 归属节点与标题。
 * @returns 上游结果或可读错误。
 */
-async function addPrerequisiteFromUi(context, root, input) {
+async function addPrerequisiteFromUi(context, root, input, captureHash = false) {
 	const fromId = typeof input.fromId === "string" ? input.fromId.trim() : "";
 	const title = typeof input.title === "string" ? input.title.trim() : "";
 	if (fromId === "") return {
@@ -5579,13 +5629,14 @@ async function addPrerequisiteFromUi(context, root, input) {
 		fromId,
 		title
 	};
+	if (input.toId !== void 0) args.toId = input.toId.trim();
 	if (input.create === true) args.create = true;
 	if (typeof input.description === "string" && input.description.trim() !== "") args.description = input.description.trim();
 	args.evidence = {
 		snippet: typeof input.snippet === "string" && input.snippet.trim() !== "" ? input.snippet.trim().slice(0, 600) : "（由界面添加）",
 		question: typeof input.question === "string" && input.question.trim() !== "" ? input.question.trim().slice(0, 300) : null
 	};
-	const result = await addPrerequisite(context, args);
+	const result = await addPrerequisite(context, args, { captureHash });
 	if (result.ok) invalidateLibrary(root);
 	return {
 		ok: result.ok,
@@ -5596,8 +5647,7 @@ async function addPrerequisiteFromUi(context, root, input) {
 /**
 * 右键连线 → 删除这条依赖。
 *
-* 边只存在**源节点**的 `relations.json` 里（设计 §4.4），所以要拿到源节点；
-* 删除本身由上游 `removeEdge` 做，带修订号/哈希守卫。
+* v3 的边集中在 graph.json，旧版文件夹库按源节点访问 relations.json。
 *
 * @param context - 已装载的库上下文。
 * @param root - 库根。
@@ -5692,18 +5742,10 @@ function searchTargets(context, query, limit = 8) {
 	return out;
 }
 /**
-* 「删除当前节点」——按**库自己的语义**做：**移除节点身份**，不删用户的文件。
-*
-* 依据（项目源码）：
-* - `src/data/repository.ts:12`：「删除节点」变成「移除节点身份」：只把 `.meta/knowledgenet`
-*   移进回收站，用户文件夹原样保留；
-* - `src/data/v2/paths.ts:33`：回收站位置就是 `<root>/.knowledgenet/trash/node-metadata/`。
-*
-* 所以这里**移动**（`rename`）节点的 `.meta/knowledgenet` 到回收站目录，而不是删除：
-* 用户的笔记/文件一个不动，想恢复时把那一坨移回节点目录即可。
+* v3 直接删除节点的 Markdown 文件及其关系。旧版文件夹库可以选择备份或永久删除。
 *
 * @param context - 已装载的库上下文。
-* @param input - 要移除身份的节点 id。
+* @param input - 节点 ID、旧版删除模式，以及撤销提案时用于核对的文件哈希。
 * @returns 成功/失败（失败带可读原因）。
 */
 async function removeNodeFromUi(context, input) {
@@ -5725,7 +5767,10 @@ async function removeNodeFromUi(context, input) {
 	};
 	const mode = input.mode === "purge" ? "purge" : "backup";
 	if (context.library.storage === "v3") {
-		const removed = await removeNode(context.library.root, { id: node.id });
+		const removed = await removeNode(context.library.root, {
+			id: node.id,
+			expectedHash: input.expectedHash
+		});
 		if (!removed.ok) return {
 			ok: false,
 			error: {
@@ -5739,7 +5784,8 @@ async function removeNodeFromUi(context, input) {
 			removed: {
 				id: removed.id,
 				title: removed.title,
-				relativePath: node.relativePath
+				relativePath: node.relativePath,
+				mode: "purge"
 			}
 		};
 	}
@@ -5794,15 +5840,25 @@ async function applyPlanFromUi(context, root, input) {
 	const created = [];
 	const reused = [];
 	const failed = [];
+	let refresh = false;
 	for (const item of selection.items) {
+		if (refresh) {
+			const library = await loadLibrary(root, { refresh: true });
+			context = {
+				library,
+				snapshot: library.snapshot
+			};
+			refresh = false;
+		}
 		const result = await addPrerequisiteFromUi(context, root, {
 			fromId: item.fromId,
+			toId: item.existingNodeId,
 			title: item.title,
 			create: item.existingNodeId === void 0,
 			description: item.description,
 			snippet: item.snippet,
 			question: plan.question
-		});
+		}, true);
 		if (result.ok !== true) {
 			failed.push({
 				itemId: item.id,
@@ -5813,10 +5869,16 @@ async function applyPlanFromUi(context, root, input) {
 		const entry = {
 			itemId: item.id,
 			nodeId: result.added?.node?.id,
-			title: item.title
+			title: item.title,
+			edgeId: result.added?.edge?.id
 		};
-		if (result.added?.created === true) created.push(entry);
-		else reused.push(entry);
+		if (result.added?.created === true) {
+			created.push({
+				...entry,
+				hash: result.added.createdHash
+			});
+			refresh = true;
+		} else reused.push(entry);
 	}
 	plan.applied = {
 		at: Date.now(),
@@ -5831,7 +5893,7 @@ async function applyPlanFromUi(context, root, input) {
 	};
 }
 /**
-* 撤销一次落地：把这次**新建**出来的节点**移除身份**（`.meta/knowledgenet` 进回收站，用户文件保留）。
+* v3 删除会连笔记一起移除，撤销前先整批检查是否有后续编辑、关系、疑问、理解标记或对话。
 *
 * 复用的节点不动（只解关系这件事这里不做：关系的移除有单独的入口，避免误删用户既有结构）。
 *
@@ -5857,11 +5919,41 @@ async function undoPlanFromUi(context, root, input) {
 			message: "这份提案还没落地，没有可撤销的内容"
 		}
 	};
+	if (context.library.storage === "v3" && applied.created.length) {
+		const [library, questions, conversations, understanding] = await Promise.all([
+			readLibrary(root, { withNotes: true }),
+			readQuestionIndex(root),
+			readConversationIndex(root),
+			readUnderstanding(root)
+		]);
+		const planEdges = new Map([...applied.created, ...applied.reused].map((entry) => [entry.edgeId, {
+			fromId: plan.items.find((i) => i.id === entry.itemId)?.fromId,
+			toId: entry.nodeId
+		}]));
+		for (const entry of applied.created) {
+			const node = library?.nodes.find((n) => n.id === entry.nodeId);
+			const item = plan.items.find((i) => i.id === entry.itemId);
+			if (!node || !item || !entry.hash || node.hash !== entry.hash || node.note?.trim() || questions[node.id]?.questions.length || questions[node.id]?.groups.length || conversations[node.id]?.length || Object.hasOwn(understanding, node.id) || library?.edges.some((e) => {
+				if (e.fromId !== node.id && e.toId !== node.id) return false;
+				const planned = planEdges.get(e.id);
+				return !planned || planned.fromId !== e.fromId || planned.toId !== e.toId;
+			})) return {
+				ok: false,
+				error: {
+					code: "undo_conflict",
+					message: `「${entry.title}」已变化或无法核对原始版本，本次撤销已取消。`
+				}
+			};
+		}
+	}
 	let undone = 0;
 	const failed = [];
 	for (const entry of applied.created) {
 		if (entry.nodeId === void 0) continue;
-		const result = await removeNodeFromUi(context, { nodeId: entry.nodeId });
+		const result = await removeNodeFromUi(context, {
+			nodeId: entry.nodeId,
+			expectedHash: entry.hash
+		});
 		if (result.ok === true) undone += 1;
 		else failed.push({
 			itemId: entry.itemId,
@@ -5870,11 +5962,20 @@ async function undoPlanFromUi(context, root, input) {
 	}
 	plan.applied = {
 		at: applied.at,
-		created: [],
+		created: applied.created.filter((entry) => failed.some((f) => f.itemId === entry.itemId)),
 		reused: applied.reused,
 		failed: [...applied.failed, ...failed]
 	};
 	await savePlan(root, plan);
+	if (failed.length) return {
+		ok: false,
+		error: {
+			code: "undo_failed",
+			message: failed[0].message
+		},
+		plan,
+		undone
+	};
 	return {
 		ok: true,
 		plan,
@@ -6911,6 +7012,10 @@ function jsonResponse(body, status = 200, head = false) {
 	});
 }
 function errorBody(error) {
+	if (error instanceof UnsupportedLibraryError) return {
+		code: error.code,
+		message: error.message
+	};
 	if (error instanceof RepositoryError) {
 		const detail = error.detail;
 		if (detail?.kind === "library_missing") return {
@@ -7477,10 +7582,20 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			if (record.kind === "list-node-questions") {
 				if (!nodeId && sessionId) {
 					const library = await loadLibrary(resolved.root);
-					const nodes = library.snapshot.nodes.map(({ id, title }) => ({
+					const seen = /* @__PURE__ */ new Set();
+					const repeated = /* @__PURE__ */ new Set();
+					for (const { title } of library.snapshot.nodes) {
+						if (seen.has(title)) repeated.add(title);
+						seen.add(title);
+					}
+					const nodes = library.snapshot.nodes.map(({ id, title, relativePath }) => repeated.has(title) ? {
+						id,
+						title,
+						relativePath
+					} : {
 						id,
 						title
-					}));
+					});
 					const ownerNodeId = conversationOwners(await readConversationIndex(resolved.root)).get(sessionId);
 					return {
 						status: 200,
@@ -7705,7 +7820,7 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			root: typeof record.root === "string" ? record.root : void 0,
 			sessionId: typeof record.sessionId === "string" ? record.sessionId : void 0
 		});
-		if (resolved.root === void 0) return {
+		if (!resolved.root) return {
 			status: 200,
 			body: {
 				ok: false,
@@ -7716,12 +7831,8 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			}
 		};
 		try {
-			const library = await loadLibrary(resolved.root, { refresh: true });
-			const created = await createNodeFromUi({
-				library,
-				snapshot: library.snapshot
-			}, { title: typeof record.title === "string" ? record.title : "" });
-			if (created.ok === true) invalidateLibrary(resolved.root);
+			const root = resolved.root;
+			const created = await withLibraryWrite(root, () => createNodeFromUi(root, { title: typeof record.title === "string" ? record.title : "" }));
 			return {
 				status: 200,
 				body: created.ok === true ? {
@@ -7750,7 +7861,7 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			root: typeof record.root === "string" ? record.root : void 0,
 			sessionId: typeof record.sessionId === "string" ? record.sessionId : void 0
 		});
-		if (resolved.root === void 0) return {
+		if (!resolved.root) return {
 			status: 200,
 			body: {
 				ok: false,
@@ -7761,79 +7872,92 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			}
 		};
 		try {
-			const library = await loadLibrary(resolved.root, { refresh: record.kind !== "list-plans" });
-			const context = {
-				library,
-				snapshot: library.snapshot
-			};
-			if (record.kind === "list-plans") return {
-				status: 200,
-				body: {
-					ok: true,
-					plans: (await listPlans(resolved.root)).map((plan) => ({
-						id: plan.id,
-						createdAt: plan.createdAt,
-						summary: plan.summary ?? "",
-						itemCount: plan.items.length,
-						applied: plan.applied !== void 0 && plan.applied !== null,
-						createdCount: plan.applied?.created.length ?? 0,
-						items: plan.items.map((item) => ({
-							id: item.id,
-							fromId: item.fromId,
-							title: item.title,
-							reuse: item.existingNodeId !== void 0
-						}))
-					}))
-				}
-			};
-			const planId = typeof record.planId === "string" ? record.planId : "";
-			if (record.kind === "discard-plan") return {
-				status: 200,
-				body: await discardPlan(resolved.root, planId) ? {
-					ok: true,
-					planId
-				} : {
-					ok: false,
-					error: {
-						code: "discard_failed",
-						message: "这份提案没能丢弃（可能已经落地，或文件不可写）"
-					}
-				}
-			};
-			if (record.kind === "apply-plan") {
-				const itemIds = Array.isArray(record.itemIds) ? record.itemIds.filter((id) => typeof id === "string") : void 0;
-				const result = await applyPlanFromUi(context, resolved.root, {
-					planId,
-					itemIds
-				});
-				if (result.ok === true) invalidateLibrary(resolved.root);
+			const root = resolved.root;
+			if (record.kind === "list-plans") {
+				await loadLibrary(root);
 				return {
 					status: 200,
-					body: result.ok === true ? {
+					body: {
 						ok: true,
-						planId,
-						created: result.plan?.applied?.created ?? [],
-						reused: result.plan?.applied?.reused ?? [],
-						failed: result.plan?.applied?.failed ?? []
-					} : {
-						ok: false,
-						error: result.error
+						plans: (await listPlans(resolved.root)).map((plan) => ({
+							id: plan.id,
+							createdAt: plan.createdAt,
+							summary: plan.summary ?? "",
+							itemCount: plan.items.length,
+							applied: plan.applied !== void 0 && plan.applied !== null,
+							createdCount: plan.applied?.created.length ?? 0,
+							items: plan.items.map((item) => ({
+								id: item.id,
+								fromId: item.fromId,
+								title: item.title,
+								reuse: item.existingNodeId !== void 0
+							}))
+						}))
 					}
 				};
 			}
-			const undone = await undoPlanFromUi(context, resolved.root, { planId });
-			if (undone.ok === true) invalidateLibrary(resolved.root);
-			return {
-				status: 200,
-				body: undone.ok === true ? {
-					ok: true,
-					planId,
-					undone: undone.undone ?? 0
-				} : {
-					ok: false,
-					error: undone.error
+			return await withLibraryWrite(root, async () => {
+				const planId = typeof record.planId === "string" ? record.planId : "";
+				if (record.kind === "discard-plan") return {
+					status: 200,
+					body: await discardPlan(root, planId) ? {
+						ok: true,
+						planId
+					} : {
+						ok: false,
+						error: {
+							code: "discard_failed",
+							message: "这份提案没能丢弃（可能已经落地，或文件不可写）"
+						}
+					}
+				};
+				const library = await loadLibrary(root, { refresh: true });
+				const context = {
+					library,
+					snapshot: library.snapshot
+				};
+				if (record.kind === "apply-plan") {
+					const result = await applyPlanFromUi(context, root, {
+						planId,
+						itemIds: Array.isArray(record.itemIds) ? record.itemIds.filter((id) => typeof id === "string") : void 0
+					});
+					if (result.ok === true) invalidateLibrary(root);
+					return {
+						status: 200,
+						body: result.ok === true ? {
+							ok: true,
+							planId,
+							created: result.plan?.applied?.created.map(({ itemId, nodeId, title }) => ({
+								itemId,
+								nodeId,
+								title
+							})) ?? [],
+							reused: result.plan?.applied?.reused.map(({ itemId, nodeId, title }) => ({
+								itemId,
+								nodeId,
+								title
+							})) ?? [],
+							failed: result.plan?.applied?.failed ?? []
+						} : {
+							ok: false,
+							error: result.error
+						}
+					};
 				}
-			};
+				const undone = await undoPlanFromUi(context, root, { planId });
+				if (undone.ok === true) invalidateLibrary(root);
+				return {
+					status: 200,
+					body: undone.ok === true ? {
+						ok: true,
+						planId,
+						undone: undone.undone ?? 0
+					} : {
+						ok: false,
+						error: undone.error
+					}
+				};
+			});
 		} catch (error) {
 			return {
 				status: 200,
@@ -7852,7 +7976,7 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			root: typeof record.root === "string" ? record.root : void 0,
 			sessionId: typeof record.sessionId === "string" ? record.sessionId : void 0
 		});
-		if (resolved.root === void 0) return {
+		if (!resolved.root) return {
 			status: 200,
 			body: {
 				ok: false,
@@ -7895,7 +8019,7 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			sessionId: typeof record.sessionId === "string" ? record.sessionId : void 0
 		});
 		const rootMs = Date.now() - apiStarted;
-		if (resolved.root === void 0) return {
+		if (!resolved.root) return {
 			status: 200,
 			body: {
 				ok: false,
@@ -8107,7 +8231,7 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			root: typeof record.root === "string" ? record.root : void 0,
 			sessionId: typeof record.sessionId === "string" ? record.sessionId : void 0
 		});
-		if (resolved.root === void 0) return {
+		if (!resolved.root) return {
 			status: 200,
 			body: {
 				ok: false,
@@ -8118,22 +8242,25 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			}
 		};
 		try {
-			const library = await loadLibrary(resolved.root, { refresh: true });
-			const result = await removeNodeFromUi({
-				library,
-				snapshot: library.snapshot
-			}, { nodeId: typeof record.nodeId === "string" ? record.nodeId : "" });
-			if (result.ok === true) invalidateLibrary(resolved.root);
-			return {
-				status: 200,
-				body: result.ok === true ? {
-					ok: true,
-					removed: result.removed
-				} : {
-					ok: false,
-					error: result.error
-				}
-			};
+			const root = resolved.root;
+			return await withLibraryWrite(root, async () => {
+				const library = await loadLibrary(root, { refresh: true });
+				const result = await removeNodeFromUi({
+					library,
+					snapshot: library.snapshot
+				}, { nodeId: typeof record.nodeId === "string" ? record.nodeId : "" });
+				if (result.ok === true) invalidateLibrary(root);
+				return {
+					status: 200,
+					body: result.ok === true ? {
+						ok: true,
+						removed: result.removed
+					} : {
+						ok: false,
+						error: result.error
+					}
+				};
+			});
 		} catch (error) {
 			return {
 				status: 200,
@@ -8152,7 +8279,7 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			root: typeof record.root === "string" ? record.root : void 0,
 			sessionId: typeof record.sessionId === "string" ? record.sessionId : void 0
 		});
-		if (resolved.root === void 0) return {
+		if (!resolved.root) return {
 			status: 200,
 			body: {
 				ok: false,
@@ -8185,6 +8312,7 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 			};
 			const edit = record.kind === "add-prerequisite" ? await addPrerequisiteFromUi(context, root, {
 				fromId: typeof record.fromId === "string" ? record.fromId : "",
+				toId: record.toId === void 0 ? void 0 : typeof record.toId === "string" ? record.toId : "",
 				title: typeof record.title === "string" ? record.title : "",
 				create: record.create === true,
 				description: typeof record.description === "string" ? record.description : void 0,
@@ -8212,7 +8340,16 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 					}
 				}
 			};
-		});
+		}).catch((failure) => ({
+			status: 200,
+			body: {
+				ok: false,
+				error: {
+					code: "write_failed",
+					message: failure instanceof Error ? failure.message : String(failure)
+				}
+			}
+		}));
 	}
 	if (record.kind !== void 0 && record.kind !== "diag") return {
 		status: 200,
@@ -8607,7 +8744,6 @@ const __internal = {
 	LEARNING_SECTION,
 	learningFocusOf,
 	currentLearningResults,
-	foldStack,
 	stackOf,
 	stackAfterEnter,
 	stackAfterBack,
@@ -8618,12 +8754,10 @@ const __internal = {
 	registerApi,
 	registerMermaidRuntime,
 	resolveRequestedRoot,
-	clipGraph,
 	clampMaxNodes,
 	focusOf,
 	GRAPH_API_PATH,
 	GRAPH_API_ROUTE,
-	runtimeStatus,
 	patchRuntimeStatus
 };
 //#endregion

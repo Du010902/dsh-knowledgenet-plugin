@@ -18,7 +18,7 @@ import { RepositoryError } from "../vendor/upstream/data/errors.ts";
 import type { KnowledgeNode } from "../vendor/upstream/data/types.ts";
 import { normalizeTitle } from "../vendor/upstream/data/types.ts";
 import { dependentsOf, prerequisitesOf } from "../vendor/upstream/data/engine.ts";
-import { resolveNodeArg, search, summarizeNode, type NodeSummary } from "./graph.ts";
+import { resolveNodeArg, summarizeNode, type NodeSummary } from "./graph.ts";
 import {
   loadLibrary,
   resolveLibraryRoot,
@@ -28,7 +28,8 @@ import {
 import { newPlanId, normalizePlanItems, readPlan, savePlan, type Plan } from "./plans.ts";
 import { CREATION_QUOTA, CREATION_WINDOW_MS, takeCreationQuota } from "./creation-quota.ts";
 
-import { addPrerequisite, readNote, writeNote } from "./mutate.ts";
+import { addPrerequisite, exactTargets, readNote, writeNote } from "./mutate.ts";
+import { withLibraryWrite } from "./v3/store.ts";
 import { graphPayload } from "./payload.ts";
 import { GRAPH_API_PATH } from "../shared/routes.ts";
 import { currentIdOf, stackAfterBack, stackAfterEnter, stackOf } from "./stack.ts";
@@ -157,24 +158,27 @@ export function createTools(config: KnowledgeNetConfig = {}, state = new Learnin
               };
             }
           }
-          const result = await addPrerequisite(
-            context,
-            {
-              title: String(args.title ?? ""),
-              fromId: args.fromId as string | undefined,
-              fromPath: args.fromPath as string | undefined,
-              create: args.create === true,
-              relationType: args.relationType as string | undefined,
-              description: args.description as string | undefined,
-              evidence: {
-                sessionId,
-                messageId: (args.messageId as string | undefined) ?? null,
-                snippet: args.snippet as string | undefined,
-                question: (args.question as string | undefined) ?? null,
+          const result = await withLibraryWrite(context.library.root, async () => {
+            const library = await loadLibrary(context.library.root, { refresh: true });
+            return addPrerequisite(
+              { library, snapshot: library.snapshot },
+              {
+                title: String(args.title ?? ""),
+                fromId: args.fromId as string | undefined,
+                fromPath: args.fromPath as string | undefined,
+                create: args.create === true,
+                relationType: args.relationType as string | undefined,
+                description: args.description as string | undefined,
+                evidence: {
+                  sessionId,
+                  messageId: (args.messageId as string | undefined) ?? null,
+                  snippet: args.snippet as string | undefined,
+                  question: (args.question as string | undefined) ?? null,
+                },
               },
-            },
-            { currentId: currentIdOf(sessionOf(exec)) },
-          );
+              { currentId: currentIdOf(sessionOf(exec)) },
+            );
+          });
           // 写操作会让库缓存失效；立刻重扫一次，保证紧随其后的逐轮注入仍然拿得到节点标题
           if (result.ok === true) await refreshQuietly(context.library.root);
           return { ...result, currentStack: stackOf(sessionOf(exec)) };
@@ -413,8 +417,11 @@ export function createTools(config: KnowledgeNetConfig = {}, state = new Learnin
           }
           // 提案时就已存在同名节点的，标注出来：落地时**复用**而不是新建
           for (const item of items) {
-            const hit = search(context.snapshot, item.title, 3).exact;
-            if (hit !== null) item.existingNodeId = hit.id;
+            const matches = exactTargets(context, item.title);
+            if (matches.length > 1) {
+              return { ok: false, error: { code: "ambiguous_target", message: `「${item.title}」匹配多个节点，请先在图谱中指定要关联的节点。` } };
+            }
+            if (matches[0]) item.existingNodeId = matches[0].id;
           }
           const sessionId = (exec as { agent?: { id?: string } } | undefined)?.agent?.id ?? null;
           const plan: Plan = {

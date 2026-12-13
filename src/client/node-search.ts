@@ -22,6 +22,34 @@ export interface SearchableNode {
   id: string;
   title: string;
   aliases?: readonly string[];
+  path?: string;
+  relativePath?: string;
+}
+
+/** 同名节点用真实文件名区分。缺少文件路径的旧快照用 ID 尾部（ULID 前部是时间）。 */
+export function nodeDetail(node: Pick<SearchableNode, "id" | "path" | "relativePath">): string {
+  return (node.path || node.relativePath)?.split(/[\\/]/).at(-1) || node.id.slice(-8);
+}
+
+export function duplicateTitles(nodes: readonly { title?: string }[]): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { title } of nodes) {
+    if (!title) continue;
+    if (seen.has(title)) repeated.add(title);
+    seen.add(title);
+  }
+  return repeated;
+}
+
+/** 仅滚动候选列表，避免 scrollIntoView 连带移动外层侧栏。 */
+export function revealOption(list: HTMLElement | null, index: number): void {
+  const item = list?.children[index];
+  if (!list || !item) return;
+  const row = item.getBoundingClientRect();
+  const box = list.getBoundingClientRect();
+  if (row.bottom > box.bottom - 4) list.scrollTop += row.bottom - box.bottom + 4;
+  else if (row.top < box.top + 4) list.scrollTop += row.top - box.top - 4;
 }
 
 /** 命中结果 */

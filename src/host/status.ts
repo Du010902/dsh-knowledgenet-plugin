@@ -161,17 +161,9 @@ export interface IsolationLogEntry {
 /** 记录一次隔离判定（最新的在前，最多 ISOLATION_LOG_LIMIT 条） */
 export function recordIsolation(entry: Omit<IsolationLogEntry, "at">): void {
   const full: IsolationLogEntry = { at: Date.now(), ...entry };
-  current = {
-    api: current?.api ?? { path: "", registered: false },
-    prompts: current?.prompts ?? { section: false, perAgent: false },
-    startedAt: current?.startedAt ?? Date.now(),
-    probes: current?.probes ?? [],
-    clientDiag: current?.clientDiag ?? [],
-    scans: current?.scans ?? [],
+  patchRuntimeStatus({
     isolation: [full, ...(current?.isolation ?? [])].slice(0, ISOLATION_LOG_LIMIT),
-    docReads: current?.docReads ?? [],
-    noteApi: current?.noteApi ?? [],
-  };
+  });
 }
 
 /** 隔离留痕的环形缓冲长度 */
@@ -200,62 +192,30 @@ export function patchRuntimeStatus(patch: Partial<RuntimeStatus>): void {
 
 /** 记录一次路由请求（最新的在前，最多 PROBE_LOG_LIMIT 条） */
 export function recordProbe(entry: ProbeLogEntry): void {
-  current = {
-    api: current?.api ?? { path: "", registered: false },
-    prompts: current?.prompts ?? { section: false, perAgent: false },
-    startedAt: current?.startedAt ?? Date.now(),
+  patchRuntimeStatus({
     probes: [entry, ...(current?.probes ?? [])].slice(0, PROBE_LOG_LIMIT),
-    clientDiag: current?.clientDiag ?? [],
-    scans: current?.scans ?? [],
-    isolation: current?.isolation ?? [],
-    docReads: current?.docReads ?? [],
-    noteApi: current?.noteApi ?? [],
-  };
+  });
 }
 
 /** 记录一次客户端诊断（最新的在前，最多 CLIENT_DIAG_LIMIT 条） */
 export function recordClientDiag(entry: ClientDiagEntry): void {
-  current = {
-    api: current?.api ?? { path: "", registered: false },
-    prompts: current?.prompts ?? { section: false, perAgent: false },
-    startedAt: current?.startedAt ?? Date.now(),
-    probes: current?.probes ?? [],
+  patchRuntimeStatus({
     clientDiag: [entry, ...(current?.clientDiag ?? [])].slice(0, CLIENT_DIAG_LIMIT),
-    scans: current?.scans ?? [],
-    isolation: current?.isolation ?? [],
-    docReads: current?.docReads ?? [],
-    noteApi: current?.noteApi ?? [],
-  };
+  });
 }
 
 /** 记录一次库扫描指标（最新的在前，最多 SCAN_LOG_LIMIT 条） */
 export function recordScan(entry: ScanLogEntry): void {
-  current = {
-    api: current?.api ?? { path: "", registered: false },
-    prompts: current?.prompts ?? { section: false, perAgent: false },
-    startedAt: current?.startedAt ?? Date.now(),
-    probes: current?.probes ?? [],
-    clientDiag: current?.clientDiag ?? [],
+  patchRuntimeStatus({
     scans: [entry, ...(current?.scans ?? [])].slice(0, SCAN_LOG_LIMIT),
-    isolation: current?.isolation ?? [],
-    docReads: current?.docReads ?? [],
-    noteApi: current?.noteApi ?? [],
-  };
+  });
 }
 
 /** 记录一次**读节点正文**的分阶段指标（最新的在前，最多 DOC_READ_LOG_LIMIT 条 ✓） */
 export function recordDocRead(entry: DocReadLogEntry): void {
-  current = {
-    api: current?.api ?? { path: "", registered: false },
-    prompts: current?.prompts ?? { section: false, perAgent: false },
-    startedAt: current?.startedAt ?? Date.now(),
-    probes: current?.probes ?? [],
-    clientDiag: current?.clientDiag ?? [],
-    scans: current?.scans ?? [],
-    isolation: current?.isolation ?? [],
+  patchRuntimeStatus({
     docReads: [entry, ...(current?.docReads ?? [])].slice(0, DOC_READ_LOG_LIMIT),
-    noteApi: current?.noteApi ?? [],
-  };
+  });
 }
 
 /** 读正文指标的环形缓冲长度 ✓ */
@@ -263,17 +223,9 @@ const DOC_READ_LOG_LIMIT = 16;
 
 /** 记录一次**正文接口端到端**指标（最新的在前，最多 NOTE_API_LOG_LIMIT 条 ✓） */
 export function recordNoteApi(entry: NoteApiLogEntry): void {
-  current = {
-    api: current?.api ?? { path: "", registered: false },
-    prompts: current?.prompts ?? { section: false, perAgent: false },
-    startedAt: current?.startedAt ?? Date.now(),
-    probes: current?.probes ?? [],
-    clientDiag: current?.clientDiag ?? [],
-    scans: current?.scans ?? [],
-    isolation: current?.isolation ?? [],
-    docReads: current?.docReads ?? [],
+  patchRuntimeStatus({
     noteApi: [entry, ...(current?.noteApi ?? [])].slice(0, NOTE_API_LOG_LIMIT),
-  };
+  });
 }
 
 /** 正文接口指标的环形缓冲长度 ✓ */

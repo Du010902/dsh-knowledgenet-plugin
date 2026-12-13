@@ -952,6 +952,35 @@ function codeBlockPreviewPatchPlugin() {
   };
 }
 
+// Milkdown 在列表项挂载后的下一帧恢复光标。快速输入、退出列表或换焦点后，
+// 原来的位置已失效，继续恢复会把后续文字插回上一行。
+function listItemSelectionPatchPlugin() {
+  let patched = false;
+  return {
+    name: "kn-list-item-selection",
+    transform(code, id) {
+      if (!id.replace(/\\/g, "/").endsWith("/@milkdown/components/lib/list-item-block/index.js")) return null;
+      const capture = "const { anchor, head } = view.state.selection;";
+      const restore = "if (view.isDestroyed) return;";
+      if (code.split(capture).length !== 2 || code.split(restore).length !== 2
+        || code.indexOf(restore) <= code.indexOf(capture) || !code.includes("TextSelection.between(anchorPos, headPos)")) {
+        throw new Error("Milkdown list-item selection handling changed. Review the delayed caret restoration patch.");
+      }
+      patched = true;
+      return {
+        code: code
+          .replace(capture, "const mountedState = view.state; const { anchor, head } = mountedState.selection;")
+          .replace(restore, `if (view.isDestroyed || view.composing || !view.hasFocus()
+            || view.state.doc !== mountedState.doc || !view.state.selection.eq(mountedState.selection)) return;`),
+        map: null,
+      };
+    },
+    buildEnd(error) {
+      if (!error && !patched) throw new Error("Milkdown list-item selection patch was not applied.");
+    },
+  };
+}
+
 function browserUtilProbePatchPlugin() {
   /*
    * lodash（含 Crepe / mermaid 各自内联的那几份）里有一段 **Node 专用探测** ✓：
@@ -1554,6 +1583,7 @@ async function buildClient(rolldown, css, workerSource, mermaidRuntimeRev) {
       browserUtilProbePatchPlugin(),
       blockMenuPatchPlugin(),
       codeBlockPreviewPatchPlugin(),
+      listItemSelectionPatchPlugin(),
     ],
   });
   try {

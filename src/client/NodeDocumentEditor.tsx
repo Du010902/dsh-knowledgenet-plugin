@@ -22,7 +22,7 @@ import type { GraphSnapshot } from "../vendor/upstream/data/types.ts";
  * 5. 没有指纹的文档**不可编辑** ✓（宿主也会拒写 ✓）；
  * 6. 草稿按"库 + nodeId"缓存在组件外 ✓：面板卸载/切目标后能恢复，且不串库 ✓。
  */
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useImperativeHandle, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 
 import {
   readNodeDocument,
@@ -56,6 +56,12 @@ import {
   saveCommit,
   type DiffLine,
 } from "./node-document-state.ts";
+
+export interface DraftHandle {
+  /** null 表示正在保存或输入法组合中，暂缓切换。 */
+  checkDirty(): boolean | null;
+  cachePendingEdit(): void;
+}
 
 /**
  * 节点笔记编辑器。
@@ -98,6 +104,7 @@ export function NodeDocumentEditor(props: {
   understanding?: Record<string, boolean> | undefined;
   onSaved?: (document: NodeDocument) => void;
   onDirtyChange?: ((dirty: boolean) => void) | undefined;
+  draftHandle?: { current: DraftHandle | null };
   /** 现在能不能保存（父面板据此提前禁用离开弹窗里的「保存并继续」✓） */
   onSaveableChange?: ((saveable: boolean) => void) | undefined;
   /**
@@ -114,6 +121,8 @@ export function NodeDocumentEditor(props: {
 }): ReactNode {
   const t = useMemo(() => makeTranslator(props.t, { ...EDITOR_LITERAL, ...QUESTION_ZH }), [props.t]);
   const questionsId = useId();
+  const questionsToggle = useRef<HTMLButtonElement>(null);
+  const [questionsBusy, setQuestionsBusy] = useState(false);
   const [questionsOpen, setQuestionsOpen] = useState(false);
   const [questionDraft, setQuestionDraft] = useState<NoteQuestionDraft | null>(null);
   const [openPrerequisitesRequest, setOpenPrerequisitesRequest] = useState(0);
@@ -217,6 +226,16 @@ export function NodeDocumentEditor(props: {
    * - `null`：没有待执行的焦点动作（不抢用户已经点到的控件 ✓）。
    */
   const focusIntentRef = useRef<"open" | "mode" | null>("open");
+  // 初始化期间的主动操作优先，避免富文本晚一步就绪后抢走搜索框或前置输入框的焦点。
+  useEffect(() => {
+    const cancelFocus = () => { focusIntentRef.current = null; };
+    document.addEventListener("pointerdown", cancelFocus, true);
+    document.addEventListener("keydown", cancelFocus, true);
+    return () => {
+      document.removeEventListener("pointerdown", cancelFocus, true);
+      document.removeEventListener("keydown", cancelFocus, true);
+    };
+  }, []);
   /** 纯文本模式保存期间是否本来在 textarea 里 ✓（保存结束要把焦点还给正文，和 Rich 的规则一致 ✓） */
   const sourceHadFocusRef = useRef(false);
   /** 编辑器内"采用最新版本"的二次确认：键盘操作与焦点归还 ✓ */
@@ -653,6 +672,24 @@ export function NodeDocumentEditor(props: {
     return live;
   }, [state.draft, tab]);
 
+  // 搜索和关系导航发生在编辑器外，可能早于 Milkdown 的防抖变更通知。
+  useImperativeHandle(props.draftHandle, () => ({
+    checkDirty() {
+      if (state.saving || (tab === "rich" && richStatus.composing)) return null;
+      if (tab === "source" || !richRef.current?.isReady()) return isDirty(state);
+      const live = snapshotDraft();
+      return live === null ? null : live !== state.snapshot;
+    },
+    cachePendingEdit() {
+      // 卸载时只补偿尚未通知的改动，不再派发 React 更新或保存到磁盘。
+      if (tab !== "rich" || !richRef.current?.isReady()) return;
+      const live = richRef.current.flush();
+      if (live === null || live === state.draft) return;
+      if (live === state.snapshot) forgetDraft(cacheKey);
+      else rememberDraft(cacheKey, { draft: live, base: state.base, hash: state.hash, snapshot: state.snapshot });
+    },
+  }), [state, tab, richStatus.composing, snapshotDraft, cacheKey]);
+
   const save = useCallback((): Promise<boolean> => {
     /*
      * 输入法正在组合 ⇒ **等它结束再存** ✗（P2-7）：直接取会拿到半成品、或打断输入 ✓。
@@ -852,7 +889,7 @@ export function NodeDocumentEditor(props: {
       if (!props.onOpenConversation) { questionNotice(t("questionUnavailable")); return; }
       pendingConversationRef.current = {
         sessionId: source.sessionId,
-        source: { kind: "chat", ...source },
+        source,
         onError: () => questionNotice(t("questionUnavailable")),
       };
       leaveRich("conversation");
@@ -1046,8 +1083,9 @@ export function NodeDocumentEditor(props: {
           {props.onUnderstandingSaved ? <UnderstandingButton nodeId={props.nodeId} understood={props.understood === true} target={props.target} t={props.t} onSaved={props.onUnderstandingSaved} /> : null}
           {props.onOpenConversation ? <NodeConversations nodeId={props.nodeId} title={title} target={props.target} t={props.t} onOpen={(sessionId, onError) => { pendingConversationRef.current = { sessionId, onError }; leaveRich("conversation"); }} /> : null}
           <NoteRelations nodeId={props.nodeId} graph={props.graph} understanding={props.understanding} target={props.target} onChanged={props.onRelationsChanged} onOpenNode={props.onOpenNode} t={props.t} selection={noteSelection} addRequest={addPrerequisiteRequest} openPrerequisitesRequest={openPrerequisitesRequest} />
-          <button type="button" className="kn-question-toggle" aria-expanded={questionsOpen} aria-controls={questionsOpen ? questionsId : undefined}
-            onClick={() => { if (questionsOpen) setQuestionDraft(null); setQuestionsOpen(!questionsOpen); }}>{t("questions")}</button>
+          <button type="button" ref={questionsToggle} className="kn-question-toggle" aria-expanded={questionsOpen}
+            aria-controls={questionsOpen ? questionsId : undefined} disabled={questionsBusy}
+            onClick={() => setQuestionsOpen(!questionsOpen)}>{t("questions")}</button>
         </div>
         {/*
          * **「在资源管理器中显示」**（用户 2026-10-29 要求 ✓）：
@@ -1317,7 +1355,9 @@ export function NodeDocumentEditor(props: {
       </div>
       {questionsOpen ? <NodeQuestions key={`${questionsRoot ?? props.libraryKey ?? ""}:${nodeId}`} id={questionsId}
         nodeId={nodeId} nodeTitle={title} root={questionsRoot} target={props.target} graph={props.graph}
-        draft={questionDraft} fetcher={props.fetcher} t={props.t} onLocate={locateQuestion}
+        draft={questionDraft} onDraftChange={setQuestionDraft} onBusyChange={setQuestionsBusy}
+        onClose={() => { setQuestionsOpen(false); questionsToggle.current?.focus(); }}
+        fetcher={props.fetcher} t={props.t} onLocate={locateQuestion}
         onOpenGroup={openQuestionGroup}
         onPromoted={() => { props.onRelationsChanged?.(); setOpenPrerequisitesRequest((value) => value + 1); }} /> : null}
       </div>

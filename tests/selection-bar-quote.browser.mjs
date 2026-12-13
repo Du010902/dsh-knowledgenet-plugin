@@ -179,6 +179,7 @@ const PAGE = `<!doctype html><meta charset="utf-8">
     const top = rect.top - 8 - height - column.top;
     surfaceEl.style.left = Math.max(0, left) + 'px';
     surfaceEl.style.top = Math.max(0, top) + 'px';
+    window.placedWithBar = !!surfaceEl.querySelector('.kn-sel-bar');
   }
   let frame;
   new MutationObserver(() => {
@@ -249,7 +250,7 @@ try {
   await page.evaluate(selectText);
   await page.waitForSelector("#surface .kn-sel-bar");
   /* 等宿主那次"浮层宽度变了 ⇒ rAF 重新居中"跑完，再量按钮中心 ✓（否则量完又位移 = 测试自己抖 ✗） */
-  await page.waitForTimeout(150);
+  await page.waitForFunction(() => window.placedWithBar === true);
   /* 浮条并进宿主那条浮层（和「引用」同一条 ✓） */
   const joint = await page.evaluate(() => {
     const surface = document.getElementById("surface");

@@ -43,19 +43,13 @@ rev: 2
 | 改 `title:` | 身份不变，关系不断 ✓ |
 | 重命名文件（`注意力机制.md` → `Attn.md`） | 身份不变，关系不断 ✓（面板按 `id` 找） |
 | 建两个同名节点 | 两个不同身份 ✓（`标题.md` / `标题-2.md`） |
-| 手工丢一个没有 front-matter 的 md 进 `Nodes/` | 先给临时身份（`adopted-…`），**首次写入时固化成正式 ULID** ✓ |
+| 将无 front-matter 的 Markdown 文件或带重复 ID 的副本放进 `Nodes/` | 先给临时身份，首次保存时分配正式 ULID，并迁移连入和连出的关系 |
 
 ### 不兼容老格式（v2）
 
-老格式（一节点一个**文件夹** + `.meta/knowledgenet/node.json` + 每个节点一份 `relations.json`）
-**已不再支持** ✓。遇到它时不给含糊结果，而是明确报错：
+当前插件读取 v3 库。打开其他格式时会提示 `unsupported_format`。请保留原目录，用兼容版本访问旧笔记。也可以在另一个空工作区打开「知识库图谱」，创建独立的 v3 库。新库初始为空，旧数据不会自动迁移。
 
-```
-unsupported_format：这个知识库是老格式（formatVersion=2），当前版本只支持新格式…
-请把 <库根> 整个删掉，然后在面板里点「知识库图谱」重新创建。
-```
-
-**迁移方式**：删掉那个目录 → 打开「知识库图谱」→ 自动建一个新的 v3 库（空库，不会动工作区其它文件）✓。
+如果 `graph.json` 损坏或版本不兼容，插件会停止改写关系并提示错误。恢复前请先备份该文件。建库中断后重试会保留已有的关系文件。
 
 ## 库 ↔ 工作区
 
@@ -101,6 +95,9 @@ unsupported_format：这个知识库是老格式（formatVersion=2），当前�
 
 - **右侧栏「知识库图谱」**：所有工作区可见 ✓。打开就是**整张图的三维空间视图**（默认视图），
   头部工具栏是「重新整理 / 刷新 / 搜索」。
+- **搜索与切换笔记**　用 ↑ ↓ 浏览结果，按 Enter 定位，按 Esc 收起。遇到同名节点时，可根据文件名选择。正在编辑时，取消切换会保留原节点、视角和草稿。刷新出错可在原面板重试。
+- **切换工作区**　尚未保存的正文按知识库和节点暂存在当前页面的内存中，切回原工作区可继续编辑。刷新页面或重启 DSH 前，请先按 Ctrl+S 保存。明确选择「放弃修改」会清除对应草稿。
+- **聊天划词**　点「添加节点」后可以继续在对话中划词。批量创建部分失败时，保留失败项供修改和重试。遇到相近节点时，按 Esc 退回标签列表，已完成的条目不会重复提交。切换会话会停止后续提交，已经发出的请求仍可能完成。
 - **进入节点群（2026-10-30 改版）**：**右键任意节点** → 菜单「进入节点群」⇒ **直接进入该节点所在的节点群视图**
   （只显示这个群的节点与关系；不弹"所有节点群供选择"的列表 ✗）。
   进群之后头行出现「返回整张图」图标按钮，点它或按 Esc 就回到整张图 ✓；
@@ -116,7 +113,7 @@ unsupported_format：这个知识库是老格式（formatVersion=2），当前�
   **弹窗只有两个出口**：勾选后点「创建选中的 N 条」（落地，弹窗立即消失 ✓）或点「取消这提案」（**丢弃**：弹窗立即消失、永久不再出现 ✓，并让宿主删掉计划文件 ✓；点 × / Esc / 点背景与「取消」同一语义）。
   没有「稍后再说」，面板上也没有「待审提案」这种入口 ✓ —— 待审就等于你还没决定，所以下次打开还会弹 ✓。
   落地后面板里只留一条**10 秒的短暂回执**（「已新建 N 个 · 撤销」，可点 × 立刻收起，到点自己消失 ✓ —— 不做长期占位的卡片）。
-  撤销会把这批**新建**的节点删掉 ✓（落地时它们是空节点，所以不会丢内容 ✓）；回执消失后要撤掉那几个空节点，用图谱的「删除当前节点」即可。
+  撤销前会核对整批新建节点。若发现笔记有改动、新增了提案外的关系、疑问、对话或理解标记，或无法核对原始版本，会取消撤销。复用的已有节点会保留。
 - **节点笔记编辑器**（右键节点或选中条上的「编辑笔记」打开）：打开后以**图谱区域内的留边弹窗**显示，保留背景图谱和上方工具栏 ✓
   （3D 图谱、状态灯、视角图、提示条一起让位 ✓；点 × 关闭即原样回来、镜头不重置 ✓），
   面板够宽时正文收成一条**居中的阅读栏** ✓（一行不会拖太长 ✓）；
@@ -298,7 +295,7 @@ unsupported_format：这个知识库是老格式（formatVersion=2），当前�
 
 ## 学习疑问（两级，2026-11-30）
 
-笔记编辑器右侧的「学习疑问」面板把疑问分成两级（用户要求：记下的疑问都弄明白了，却常常没回头把整段回复理解一遍 ✓）：
+「学习疑问」位于正文右侧，窄栏时移至正文上方。在同一篇笔记中收起再打开面板，可以继续填写疑问。表单内按 Esc 放弃本条草稿，点「记一条」可回到正在填写的输入框。疑问分为两级。
 
 - **一级 = 疑问的来源上下文**，自动生成、同一来源只有一个 ✓：
   **对话轮次**（标题 = 该轮**用户提问**的摘录，点标题回到那条消息 ✓）、
@@ -343,9 +340,8 @@ profile 的 `cordis.patch.yml` 插入本插件（`@local/dsh-knowledgenet`）。
 插件零运行时依赖（第三方代码内联），安装时不执行任何脚本。
 发布产物：`index.js`（宿主）、`client.js`（客户端主包）、`client.mermaid.js`（按需加载的 Mermaid 运行时 ✓）、
 `cordis.patch.yml`、`icon.svg`、`locale/*.json`。
-**安装包只包含上面这些发布产物** ✓（`package.json` 的 `files` 白名单 ✓，实测 `npm pack` 只打 9 个文件 ✓）——
-仓库里的 `src/`、`tests/`、`scripts/`、`tools/`、`build.mjs`、`design/` 是**开发内容** ✓，不会发到用户机器上 ✓
-（所以它们留在 git 里不影响安装 ✓；要自己构建 / 跑测试见下面「开发」✓）。
+安装包按 `package.json` 的 `files` 清单收录发布产物、包信息与说明文档。用 `npm pack --dry-run --ignore-scripts` 可检查实际文件列表。
+源码、测试、开发脚本和设计文档只留在仓库中。自行构建或运行测试的方法见下方「开发」。
 
 ## 界面语言
 
@@ -365,9 +361,13 @@ profile 的 `cordis.patch.yml` 插入本插件（`@local/dsh-knowledgenet`）。
 
 ## 开发
 
-```bash
+构建使用 DSH 依赖仓库中的打包器。校验上游副本时，单独将 `KN_PROJECT` 指向 KnowledgeNet 源码目录。以下路径按本机实际位置调整。
+
+```powershell
+$env:KN_PROJECT='D:/AppInstallation/DSH/deepseek-harness'
 node build.mjs                 # 构建宿主 + 客户端 + 布局 Worker + Mermaid 运行时（四个产物）
-node --test "tests/*.test.mjs" # 全部测试（当前 1008 个，全绿）
+node --experimental-transform-types --test "tests/*.test.mjs" "tests/*.integration.mjs"
+$env:KN_PROJECT='D:/path/to/KnowledgeNet'
 node scripts/sync-vendor.mjs --check   # 上游副本必须逐字节一致（77 个文件）
 ```
 
@@ -375,6 +375,8 @@ node scripts/sync-vendor.mjs --check   # 上游副本必须逐字节一致（77 
 
 ```powershell
 $env:KN_PROJECT='D:/AppInstallation/DSH/deepseek-harness'
+node --test --test-concurrency=2 "tests/*.browser.mjs" # 完整浏览器套件
+node --test tests/graph-panel.browser.mjs tests/selection-batch.browser.mjs # 图谱、疑问、会话与批量重试
 node --test tests/mermaid-note.browser.mjs   # Mermaid 图块（14 个：图 / 复制 / 下载 / 输入保护 / 缓存 / 安全 / 运行时缺失）
 node --test tests/current-note-focus.browser.mjs   # 焦点与当前节点
 node --test tests/block-menu.browser.mjs   # 右键块菜单（真 client.js + 宿主 Menu 契约替身）

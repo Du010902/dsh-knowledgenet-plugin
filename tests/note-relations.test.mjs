@@ -328,8 +328,8 @@ describe("「添加前置」输入框按 Enter 直接创建 ✓", () => {
 
   it("候选按钮与 Esc / 点外面关闭都不受影响 ✓（本次只加键盘路径 ✓）", () => {
     assert.ok(
-      /candidates\.map\(n => <button type="button" key=\{n\.id\} disabled=\{busy\} onClick=\{\(\) => \{ void add\(n\.title, false\); \}\}>/.test(relations),
-      "候选按钮仍然是 add(n.title, false) ✓（候选人交互不走 Enter ✓）",
+      /candidates\.map\(n => <button[^>]+key=\{n\.id\} disabled=\{busy\}\s+onClick=\{\(\) => \{ void add\(n\.title, false, n\.id\); \}\}>/.test(relations),
+      "选择已有节点时同时传 ID，避免同名节点连错",
     );
     assert.ok(relations.includes('event.key !== "Escape"'), "Esc 关闭仍然在 ✓");
     assert.ok(/path\.includes\(root\)/.test(relations), "点弹窗外面关闭的判定仍然在 ✓");
