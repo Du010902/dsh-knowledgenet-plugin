@@ -218,7 +218,7 @@ export function TableMenu(props: {
   }, [listRef]);
 
   /** ↑/↓ 在菜单项之间走 ✓（在 Shadow DOM 里要用**根**的 activeElement ✗） */
-  const moveFocus = (delta: number): void => {
+  const moveFocus = (delta: number | "first" | "last"): void => {
     const list = listRef.current;
     if (list === null) return;
     const items = Array.from(list.querySelectorAll("button.kn-table-menu-item:not(:disabled)")) as HTMLButtonElement[];
@@ -226,7 +226,9 @@ export function TableMenu(props: {
     const root = list.getRootNode() as Document | ShadowRoot;
     const active = root.activeElement;
     const current = active === null ? -1 : items.indexOf(active as HTMLButtonElement);
-    const next = (current + delta + items.length) % items.length;
+    const next = delta === "first" ? 0
+      : delta === "last" ? items.length - 1
+      : (current + delta + items.length) % items.length;
     items[next]?.focus();
   };
 
@@ -239,19 +241,28 @@ export function TableMenu(props: {
       ref={listRef}
       /* 不抢焦点、也不丢表格选区 ✗（命令要作用在当前选区上 ✓） */
       onPointerDown={keepSelection}
-      onKeyDown={(event: { key: string; preventDefault: () => void }) => {
+      onKeyDown={(event: { key: string; preventDefault: () => void; stopPropagation: () => void }) => {
+        if (event.key === "Home" || event.key === "End") {
+          event.preventDefault();
+          event.stopPropagation();
+          moveFocus(event.key === "Home" ? "first" : "last");
+          return;
+        }
         if (event.key === "Escape") {
           event.preventDefault();
+          event.stopPropagation();
           props.onDismiss();
           return;
         }
         if (event.key === "ArrowDown") {
           event.preventDefault();
+          event.stopPropagation();
           moveFocus(1);
           return;
         }
         if (event.key === "ArrowUp") {
           event.preventDefault();
+          event.stopPropagation();
           moveFocus(-1);
         }
       }}

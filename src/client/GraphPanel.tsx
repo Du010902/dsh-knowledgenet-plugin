@@ -144,6 +144,17 @@ const LITERAL: Record<string, string> = {
   planApplyFailed: "应用提案失败",
   planUndoFailed: "撤销失败",
   spaceFailed: "三维视图不可用；数据本身没问题，点「重试」或刷新面板再试。",
+  spaceLocateHint: "F 定位选中节点",
+  spaceSelect: "单击选择",
+  spaceRotate: "拖动旋转",
+  spacePan: "拖动平移",
+  spaceLocate: "定位",
+  spaceReturn: "返回选中节点",
+  spaceLinks: "{count} 条直接关系",
+  spaceDisconnect: "右键可断开前置关系",
+  spaceLayout: "正在整理布局…",
+  spaceLayoutPaused: "布局已暂停",
+  spaceLayoutError: "无法更新布局，已保留现有位置",
   workspaceHint: "面板跟随当前工作区：把这个知识库目录作为工作区打开，这里就会直接显示它。",
   nodeMenuTitle: "这个知识点",
   editNote: "编辑笔记",
@@ -1038,6 +1049,11 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
       pendingFocusRef.current = hit.node.id;
     }
     setSearchQuery("");
+    if (editingNodeId === null) {
+      requestAnimationFrame(() => {
+        graphHostRef.current?.querySelector<HTMLElement>(".kn-graph-stage:not([inert]) .universe")?.focus({ preventScroll: true });
+      });
+    }
   };
 
   /** 回车 / 点右侧箭头：聚焦**当前高亮**那条候选（高亮在界面上是可见的，所以不是"替你决定"✓） */
@@ -1410,6 +1426,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
               }
               /* 图内输入弹窗上的右键不算空白；画布空白处照旧可建节点 ✓。 */
               if (target !== null && typeof target.closest === "function" && target.closest(".kn-prompt-backdrop") !== null) return;
+              if (target?.closest?.(".universe button")) return;
               requestCanvasMenu(event.clientX, event.clientY);
               event.preventDefault();
             }}
@@ -1446,7 +1463,8 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
               * —— 那正是「三维绘制已中断」那一页的来源 ✗。
               * 上游的渲染循环是**按需唤醒**的（静止时不再排帧）⇒ 常驻几乎不耗电 ✓。
               */}
-            <div className="kn-graph-stage" data-visible={visible ? "true" : "false"}>
+            <div className="kn-graph-stage" data-visible={visible ? "true" : "false"}
+              {...(editingNodeId !== null || !visible ? { inert: "" } : {})}>
               <ErrorBoundary
                 fallback={<div className="kn-msg">{t("spaceFailed")}</div>}
                 onError={() => { setSpaceNotice(t("spaceFailed")); }}
@@ -1473,6 +1491,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
                   command={cameraCommand}
                   relayoutToken={relayoutToken}
                   libraryKey={sceneLibraryKey}
+                  spaceT={t}
                   onFallback={() => setSpaceNotice(t("spaceFailed"))}
                   onEnter={(id: string) => setFocusId(id)}
                 />

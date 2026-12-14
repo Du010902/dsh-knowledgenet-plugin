@@ -134,7 +134,7 @@ interface PointerState {
   lastY: number;
   moved: boolean;
   captured: boolean;
-  panning: boolean;
+  panUnit: number | null;
 }
 
 interface Animation {
@@ -152,6 +152,13 @@ const lerp3 = (a: Vec3, b: Vec3, t: number): Vec3 => [
   a[2] + (b[2] - a[2]) * t,
 ];
 const clampNum = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
+
+/** 画布内还有「返回画面」等控件，点击图标时也要把事件留给按钮。 */
+function isControl(event: MouseEvent): boolean {
+  return Boolean((event.target as Element | null)?.closest?.(
+    "button, input, select, textarea, a[href], [contenteditable=true], [role=button]",
+  ));
+}
 
 export class InteriorNavigation {
   /**
@@ -191,6 +198,8 @@ export class InteriorNavigation {
   private disposed = false;
   private hover: number | null = null;
   private hoverEdge: number | null = null;
+  private hoverFrame: number | null = null;
+  private hoverPoint: { clientX: number; clientY: number } | null = null;
   private bounds: Bounds = boundsOf(new Float32Array(0), 0);
   private viewport: Viewport = { width: 800, height: 600 };
   /** 用户是否已经自己操作过相机：操作过就**冻结球心** ✓ */
@@ -239,6 +248,7 @@ export class InteriorNavigation {
     element.addEventListener("pointermove", this.onPointerMove);
     element.addEventListener("pointerup", this.onPointerUp);
     element.addEventListener("pointercancel", this.onPointerCancel);
+    element.addEventListener("lostpointercapture", this.onLostCapture);
     element.addEventListener("pointerleave", this.onPointerLeave);
     element.addEventListener("dblclick", this.onDoubleClick);
     element.addEventListener("contextmenu", this.onContextMenu);
@@ -937,9 +947,20 @@ export class InteriorNavigation {
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
+  /** 在按下的节点深度上反投影一个 CSS 像素，Shift 平移不受图谱大小和窗口高度影响。 */
+  private panUnitAt(x: number, y: number): number {
+    const projected = this.options.getProjected();
+    const index = pickNode(projected, x, y);
+    const depth = (index === null ? undefined : projected[index]?.depth)
+      ?? projectDisplay(this.state, this.viewport, FOV_DEG, this.state.center)?.depth
+      ?? this.eyeDistance();
+    return (2 * depth * Math.tan(FOV_DEG * Math.PI / 360)) / Math.max(1, this.viewport.height);
+  }
+
   private onPointerDown = (event: PointerEvent): void => {
     /* 右键留给节点菜单：这里完全不参与相机 */
-    if (event.button !== 0) return;
+    if (event.button !== 0 || event.isPrimary === false || this.pointer !== null || isControl(event)) return;
+    this.clearHover();
     this.options.element.focus({ preventScroll: true });
     this.animation = null;
     const point = this.local(event);
@@ -960,28 +981,39 @@ export class InteriorNavigation {
       lastY: point.y,
       moved: false,
       captured: false,
-      panning: event.shiftKey,
+      panUnit: event.shiftKey ? this.panUnitAt(point.x, point.y) : null,
     };
-    this.options.element.dataset.dragging = "true";
   };
 
   private onPointerMove = (event: PointerEvent): void => {
-    const point = this.local(event);
     const pointer = this.pointer;
-    if (pointer !== null && pointer.id === event.pointerId) {
+    if (pointer !== null) {
+      if (pointer.id !== event.pointerId) return;
+      if (event.pointerType === "mouse" && event.buttons === 0) {
+        this.cancelPointer();
+        return;
+      }
+      const point = this.local(event);
       const dx = point.x - pointer.startX;
       const dy = point.y - pointer.startY;
       if (!pointer.moved && Math.hypot(dx, dy) > DRAG_THRESHOLD) {
         pointer.moved = true;
         /* 真的开始拖了才捕获指针：在 pointerdown 就捕获会把随后的 click 一并重定向 ✗ */
-        this.options.element.setPointerCapture(event.pointerId);
+        try {
+          this.options.element.setPointerCapture(event.pointerId);
+        } catch {
+          // 浏览器已取消这次指针操作（例如拖动时切换面板）。
+          this.cancelPointer();
+          return;
+        }
         pointer.captured = true;
+        this.options.element.dataset.dragging = "true";
         /*
          * 只有**真的动过相机**才算"用户接管了视角" ✓：
          * 平面模式的普通拖动不旋转（不该被记成动过相机，否则后续取景/复核会误以为有人在操控 ✗）；
          * Shift 平移（任何模式）与三维模式的拖动才算 ✓。
          */
-        if (pointer.panning || !this.flat) {
+        if (pointer.panUnit !== null || !this.flat) {
           this.userInteracted = true;
           this.interactedSinceRelayout = true;
         }
@@ -992,11 +1024,10 @@ export class InteriorNavigation {
          * "无法用鼠标拖动旋转查看"）；Shift 平移保留 —— 它只动机位、不改朝向 ✓。
          * 短点击/悬停/右键不受影响（它们走下面的 click 与悬停路径 ✓）。
          */
-        const cameraMoved = pointer.panning || !this.flat;
+        const cameraMoved = pointer.panUnit !== null || !this.flat;
         if (cameraMoved) this.options.onUserCameraInput?.();
-        if (pointer.panning) {
-          const unit = clampNum(this.state.radius, 30, 400) * 0.0016;
-          panEye(this.state, point.x - pointer.lastX, point.y - pointer.lastY, unit);
+        if (pointer.panUnit !== null) {
+          panEye(this.state, point.x - pointer.lastX, point.y - pointer.lastY, pointer.panUnit);
         } else if (cameraMoved && this.grab !== null) {
           if (this.dragPhase === "grab") {
             /*
@@ -1039,14 +1070,24 @@ export class InteriorNavigation {
           this.syncCamera();
           this.options.onCameraChange();
         }
-        this.setHover(null);
+        pointer.lastX = point.x;
+        pointer.lastY = point.y;
       }
-      pointer.lastX = point.x;
-      pointer.lastY = point.y;
       return;
     }
-    /* 没在拖动时才更新悬停：拖动越过节点不该频繁弹信息 */
-    this.applyHover(this.hitTest(point.x, point.y));
+    if (event.isPrimary === false || event.pointerType === "touch") return;
+    if (isControl(event)) {
+      this.clearHover();
+      return;
+    }
+    // 命中测试会遍历节点和连线。每帧只测最后一个位置，点击与拖动仍同步响应。
+    this.hoverPoint = { clientX: event.clientX, clientY: event.clientY };
+    if (this.hoverFrame !== null) return;
+    if (typeof window.requestAnimationFrame === "function") {
+      this.hoverFrame = window.requestAnimationFrame(this.flushHover);
+    } else {
+      this.flushHover();
+    }
   };
 
   /** 建立抓取点：节点优先，其次操作包围球面 ✓ */
@@ -1130,30 +1171,39 @@ export class InteriorNavigation {
      * 没有坐标时（还没同步过）退回上游实现，行为不至于更差 ✓。
      */
     const edge = this.positions !== null && this.positionCount > 0
-      ? pickClippedEdge(this.positions, edges, this.basis(), this.viewport, FOV_DEG, x, y)
+      ? pickClippedEdge(this.positions, edges, this.basis(), this.viewport, FOV_DEG, x, y, undefined, projected)
       : pickEdge(projected, edges, x, y);
     if (edge !== null) return { kind: "edge", index: edge };
     return { kind: "canvas" };
   }
 
-  private applyHover(hit: ContextHit): void {
+  private flushHover = (): void => {
+    this.hoverFrame = null;
+    const pending = this.hoverPoint;
+    this.hoverPoint = null;
+    if (!pending || this.disposed || this.pointer !== null) return;
+    const point = this.local(pending);
+    const hit = this.hitTest(point.x, point.y);
     this.setHover(hit.kind === "node" ? hit.index : null);
     this.setEdgeHover(hit.kind === "edge" ? hit.index : null);
+  };
+
+  private clearHover(): void {
+    if (this.hoverFrame !== null) window.cancelAnimationFrame(this.hoverFrame);
+    this.hoverFrame = null;
+    this.hoverPoint = null;
+    if (!this.disposed) {
+      this.setHover(null);
+      this.setEdgeHover(null);
+    }
   }
 
   private onPointerUp = (event: PointerEvent): void => {
     const pointer = this.pointer;
     if (pointer === null || pointer.id !== event.pointerId) return;
-    this.pointer = null;
-    this.grab = null;
-    /* 连续旋转阶段只活在一次拖动里 ✓（下次按下重新选新的可见区域 ✓） */
-    this.dragPhase = "grab";
-    this.spinGain = null;
-    delete this.options.element.dataset.dragging;
-    if (pointer.captured && this.options.element.hasPointerCapture(event.pointerId)) {
-      this.options.element.releasePointerCapture(event.pointerId);
-    }
-    if (pointer.moved) {
+    this.cancelPointer();
+    const point = this.local(event);
+    if (pointer.moved || Math.hypot(point.x - pointer.startX, point.y - pointer.startY) > DRAG_THRESHOLD) {
       /* 拖动之后浏览器还会补一次 click：用它拦住"转一下顺便换了当前节点" */
       this.suppressClick = true;
       if (this.suppressedTimer !== undefined) window.clearTimeout(this.suppressedTimer);
@@ -1162,7 +1212,7 @@ export class InteriorNavigation {
       }, 60);
       return;
     }
-    const point = this.local(event);
+    if (isControl(event)) return;
     const hit = this.hitTest(point.x, point.y);
     if (hit.kind === "node") {
       this.options.onSelect(hit.index);
@@ -1177,19 +1227,25 @@ export class InteriorNavigation {
     this.options.onSelectEdge?.(null);
   };
 
-  private onPointerCancel = (): void => {
-    this.cancelPointer();
+  private onPointerCancel = (event: PointerEvent): void => {
+    if (this.pointer === null || event.pointerId === this.pointer.id) this.cancelPointer();
   };
 
-  private onPointerLeave = (): void => {
-    if (this.pointer === null) {
-      this.setHover(null);
-      this.setEdgeHover(null);
+  private onLostCapture = (event: PointerEvent): void => {
+    // 触屏可能先由 canvas 隐式捕获，再交给外层画布，忽略子元素冒泡的丢失事件。
+    if (event.target === this.options.element && event.pointerId === this.pointer?.id) this.cancelPointer();
+  };
+
+  private onPointerLeave = (event: PointerEvent): void => {
+    if (this.pointer !== null) {
+      if (!this.pointer.captured && this.pointer.id === event.pointerId) this.cancelPointer();
+    } else {
+      this.clearHover();
     }
   };
 
   private onDoubleClick = (event: MouseEvent): void => {
-    if (this.suppressClick) return;
+    if (this.suppressClick || isControl(event)) return;
     const point = this.local(event);
     const hit = this.hitTest(point.x, point.y);
     if (hit.kind === "edge") {
@@ -1207,6 +1263,7 @@ export class InteriorNavigation {
   };
 
   private onContextMenu = (event: MouseEvent): void => {
+    if (isControl(event)) return;
     event.preventDefault();
     const point = this.local(event);
     const hit = this.hitTest(point.x, point.y);
@@ -1231,13 +1288,13 @@ export class InteriorNavigation {
   /* -------------------------------- 键盘 -------------------------------- */
 
   private onKeyDown = (event: KeyboardEvent): void => {
-    if (event.code !== "KeyF") return;
-    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-    const active = document.activeElement as HTMLElement | null;
-    const focused =
-      active !== null && (active === this.options.element || this.options.element.contains(active));
-    if (!focused) return;
+    if (event.code !== "KeyF" || event.defaultPrevented || event.repeat || this.pointer !== null) return;
+    if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
+    // 插件挂在 Shadow DOM 中，document.activeElement 在这里通常只会拿到宿主。
+    const root = (this.options.element.getRootNode?.() ?? document) as ShadowRoot | Document;
+    if (root.activeElement !== this.options.element) return;
     event.preventDefault();
+    this.clearHover();
     this.options.onLocate();
   };
 
@@ -1251,6 +1308,7 @@ export class InteriorNavigation {
 
   /** 丢掉未完成的拖动/抓取（切后台、失焦、右键菜单）✓ */
   cancelPointer(): void {
+    const pointer = this.pointer;
     this.pointer = null;
     this.grab = null;
     /* 两个阶段的状态一起清（失焦/取消都不该留下半个连续阶段 ✓） */
@@ -1259,6 +1317,10 @@ export class InteriorNavigation {
     this.spinLastX = 0;
     this.spinLastY = 0;
     delete this.options.element.dataset.dragging;
+    if (pointer?.captured && this.options.element.hasPointerCapture(pointer.id)) {
+      this.options.element.releasePointerCapture(pointer.id);
+    }
+    this.clearHover();
   }
 
   /* ------------------------------- 动画 ------------------------------- */
@@ -1275,6 +1337,7 @@ export class InteriorNavigation {
     element.removeEventListener("pointermove", this.onPointerMove);
     element.removeEventListener("pointerup", this.onPointerUp);
     element.removeEventListener("pointercancel", this.onPointerCancel);
+    element.removeEventListener("lostpointercapture", this.onLostCapture);
     element.removeEventListener("pointerleave", this.onPointerLeave);
     element.removeEventListener("dblclick", this.onDoubleClick);
     element.removeEventListener("contextmenu", this.onContextMenu);
@@ -1283,8 +1346,7 @@ export class InteriorNavigation {
     window.removeEventListener(RELAYOUT_EVENT, this.onRelayoutRequest);
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
     if (this.suppressedTimer !== undefined) window.clearTimeout(this.suppressedTimer);
-    this.pointer = null;
-    this.grab = null;
+    this.cancelPointer();
     this.animation = null;
   }
 }

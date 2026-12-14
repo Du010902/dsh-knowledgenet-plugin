@@ -291,6 +291,31 @@ export const TABLE_ENTRY_WIDTH = 78;
 export const TABLE_ENTRY_GAP = 4;
 /** 弹出菜单的高度上限（与 CSS 的 max-height 一致 ✓；超了在菜单里滚 ✓） */
 export const TABLE_POPOVER_HEIGHT = 264;
+const TABLE_POPOVER_WIDTH = 210;
+
+/** 以正文坐标记录右键位置。侧栏收起、展开和滚动时，按当前可见区域重新定位。 */
+export function tableContextPosition(
+  point: { top: number; left: number },
+  width: number,
+  height: number,
+  scrollTop: number,
+): { top: number; right: number } {
+  const inset = 8;
+  const gap = 6;
+  const position = (anchor: number, size: number, limit: number): number => {
+    const after = anchor + gap;
+    const before = anchor - size - gap;
+    const last = Math.max(inset, limit - size - inset);
+    if (after > last && before >= inset) return Math.min(before, last);
+    return Math.max(inset, Math.min(after, last));
+  };
+  const left = position(point.left, TABLE_POPOVER_WIDTH, width);
+  const top = position(point.top - scrollTop, TABLE_POPOVER_HEIGHT, height);
+  return {
+    top: Math.round(top + scrollTop),
+    right: Math.max(inset, Math.round(width - left - TABLE_POPOVER_WIDTH)),
+  };
+}
 
 /**
  * 单元格的**最小文字宽度**（em ✓，与 `editor-overrides.css` 里 `th/td { min-width: 6em }` 同一档 ✓）。
@@ -580,7 +605,7 @@ export function tablePopoverPosition(
   container: Box,
   scrollTop: number,
   popoverHeight: number = TABLE_POPOVER_HEIGHT,
-  popoverWidth: number = 210,
+  popoverWidth: number = TABLE_POPOVER_WIDTH,
   size: number = TABLE_ENTRY_SIZE,
   gap: number = TABLE_ENTRY_GAP,
 ): { top: number; right: number } {

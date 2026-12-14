@@ -56,6 +56,28 @@ const capture = async (page, file) => {
   if (process.env.KN_SCREENSHOTS) await page.locator("#app").screenshot({ path: "tmp/kn-" + file + ".png" });
 };
 
+test("space hints match the scene, search returns keyboard focus and the note isolates the 3D view", async t => {
+  const page = await panel(t);
+  const canvas = page.locator(".universe");
+  await canvas.waitFor();
+  assert.match(await canvas.getAttribute("aria-label"), /F 定位选中节点/);
+  assert.match(await canvas.locator(".universe-hint").innerText(), /拖动旋转/);
+  const search = page.locator(".kn-search-field");
+  await search.fill("topic3");
+  await search.press("Enter");
+  await page.waitForFunction(() => {
+    const root = document.querySelector('#app > div > div').shadowRoot;
+    return root.activeElement === root.querySelector(".universe");
+  });
+  assert.equal(await page.locator(".kn-sel-title").innerText(), "缩放因子");
+  await page.locator(".kn-sel-edit").click();
+  await page.locator(".kn-editor .ProseMirror").waitFor();
+  assert.equal(await canvas.evaluate(el => el.closest(".kn-graph-stage").inert), true);
+  await page.locator(".kn-editor-close").click();
+  await page.locator(".kn-editor").waitFor({ state: "detached" });
+  assert.equal(await canvas.evaluate(el => el.closest(".kn-graph-stage").inert), false);
+});
+
 test("graph search, late DOM focus, dirty switch cancellation, refresh failure and workspace identity", async t => {
   const page = await panel(t);
   const search = page.locator(".kn-search-field");

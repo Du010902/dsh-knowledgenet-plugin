@@ -268,7 +268,7 @@ const RING_NEEDLE = [
 const RING_PATCHED = [
   "const RING_OUTER_OFFSET = 4;",
   "const RING_OUTER_HALF = 0.7;",
-  "const RING_OUTER_ALPHA = 0.3;",
+  "const RING_OUTER_ALPHA = 0.52;",
   "const RING_GLOW_OFFSET = 2;",
   "const RING_GLOW_HALF = 1.5;",
 ].join("\n");
@@ -395,6 +395,7 @@ const FLAT_SUBSTITUTIONS = [
  */
 const UNIVERSE_PROPS_NEEDLE = "  /** 「重新整理布局」指令：数值变一次执行一次（不是相机命令，相机保持不动） */\n  relayoutToken: number;";
 const UNIVERSE_PROPS_PATCHED = [
+  "  spaceT: SpaceTranslator;",
   "  /** 「重新整理布局」指令：数值变一次执行一次（不是相机命令，相机保持不动） */",
   "  relayoutToken: number;",
   "  /**",
@@ -406,7 +407,7 @@ const UNIVERSE_PROPS_PATCHED = [
 
 /** 解构列表里也要收下它，否则作用域里没有这个变量 ✗ */
 const UNIVERSE_DESTRUCTURE_NEEDLE = "  relayoutToken,\n  onEnter,";
-const UNIVERSE_DESTRUCTURE_PATCHED = "  relayoutToken,\n  libraryKey,\n  onEnter,";
+const UNIVERSE_DESTRUCTURE_PATCHED = "  relayoutToken,\n  libraryKey,\n  onEnter,\n  spaceT,";
 
 const UNIVERSE_ENGINE_NEEDLE = "      engine = new SpaceEngine({\n        host,";
 const UNIVERSE_ENGINE_PATCHED = [
@@ -425,13 +426,23 @@ const UNIVERSE_ENGINE_PATCHED = [
  */
 const UNIVERSE_HINT_NEEDLE =
   "拖动旋转 · 滚轮靠近 · 单击选择节点或关系 · 右键连线可断开 · 双击或 F 定位选中节点";
-const UNIVERSE_HINT_PATCHED =
-  "拖动旋转 · 单击选择节点或关系 · 右键连线可断开 · F 定位选中节点";
+const SPACE_LABEL_SUBSTITUTIONS = [
+  ['import { planLabels } from "./labels.ts";',
+    'import { planSpaceLabels, shortSpaceTitle } from "../../../client/space-labels.ts";'],
+  ["private retained = new Set<string>();", "private retained = new Map<string, number>();"],
+  ["const plan = planLabels(", "const plan = planSpaceLabels("],
+  ["      this.retained,\n    );", "      this.retained, projected,\n    );"],
+  ["this.retained = new Set(plan.placements.map((placement) => placement.id));", "this.retained = plan.sides;"],
+  ["node.visible && !this.related.has(node.index)", "node.visible && node.index !== this.hover && node.index !== this.selected && !this.related.has(node.index)"],
+  ['text: title.length > 18 ? `${title.slice(0, 17)}…` : title,', "text: shortSpaceTitle(title),"],
+  ["translate(-50%, -100%) translateY(3px)", "translate(-50%, -100%)"],
+  ["inset: { top: 58, bottom: 56 }", "inset: { top: 62, bottom: 48 }"],
+];
 
 const UNIVERSE_ARIA_NEEDLE =
   "aria-label=\"三维知识图：拖动旋转、滚轮靠近远离、Shift 加左键拖动平移；右侧列表、详情与工具栏同样可以定位节点\"";
 const UNIVERSE_ARIA_PATCHED =
-  "aria-label=\"三维知识图：拖动旋转、Shift 加左键拖动平移；右侧列表、详情与工具栏同样可以定位节点\"";
+  "aria-label={spaceDescription(spaceT, graph.nodes.length)}";
 
 /**
  * 兜底页：**去掉"回到二维聚焦"**（补丁点）。
@@ -1187,10 +1198,10 @@ function freeRotationPatchPlugin() {
           .replace(SETTLE_FIT_BLOCK_NEEDLE, SETTLE_FIT_BLOCK_PATCHED)
           .replace(FLAT_SYNC_NEEDLE, FLAT_SYNC_PATCHED)
           .replace(FLAT_LAYOUT_HEAD_NEEDLE, FLAT_LAYOUT_HEAD_PATCHED);
-        for (const [needle, replacement] of [...FLAT_SUBSTITUTIONS, ...LAYOUT_KEY_SUBSTITUTIONS, ...FIT_REASON_SUBSTITUTIONS]) {
+        for (const [needle, replacement] of [...FLAT_SUBSTITUTIONS, ...LAYOUT_KEY_SUBSTITUTIONS, ...FIT_REASON_SUBSTITUTIONS, ...SPACE_LABEL_SUBSTITUTIONS]) {
           if (!patched.includes(needle)) {
             throw new Error(
-              "上游 engine.ts 的缓存/取景调用点写法变了：请同步更新 build.mjs 的补丁点。\n"
+              "上游 engine.ts 的缓存、取景或标签调用点写法变了，请同步更新 build.mjs 的补丁点。\n"
               + `期望片段：\n${needle}`,
             );
           }
@@ -1219,13 +1230,22 @@ function freeRotationPatchPlugin() {
             );
           }
         }
+        const start = code.indexOf('<div className="universe-status" role="status">');
+        const end = code.indexOf("{/* 选中变化的播报", start);
+        if (start < 0 || end < start || !code.slice(start, end).includes(UNIVERSE_HINT_NEEDLE)) {
+          throw new Error("GraphUniverse overlay boundaries changed");
+        }
+        code = 'import { SpaceOverlay, spaceDescription, type SpaceTranslator } from "../../../client/SpaceOverlay.tsx";\n'
+          + code.slice(0, start)
+          + `<SpaceOverlay t={spaceT} count={graph.nodes.length} status={status} hover={hover}
+          edgeHover={edgeHover} offstage={offstage} onLocate={() => issueLocate("toolbar")} />
+      ` + code.slice(end);
         return {
           code: code
             .replace(UNIVERSE_PROPS_NEEDLE, UNIVERSE_PROPS_PATCHED)
             .replace(UNIVERSE_DESTRUCTURE_NEEDLE, UNIVERSE_DESTRUCTURE_PATCHED)
             .replace(UNIVERSE_ENGINE_NEEDLE, UNIVERSE_ENGINE_PATCHED)
             .replace(UNIVERSE_ARIA_NEEDLE, UNIVERSE_ARIA_PATCHED)
-            .replace(UNIVERSE_HINT_NEEDLE, UNIVERSE_HINT_PATCHED)
             .replace(FALLBACK_LOST_NEEDLE, FALLBACK_LOST_PATCHED)
             .replace(FALLBACK_TITLE_NEEDLE, FALLBACK_TITLE_PATCHED)
             .replace(FALLBACK_COPY_NEEDLE, FALLBACK_COPY_PATCHED)
@@ -1372,13 +1392,17 @@ function freeRotationPatchPlugin() {
         };
       }
       if (clean.endsWith("/vendor/upstream/graph3d/palette.ts")) {
-        if (!code.includes(EMPHASIS_RGB_NEEDLE)) {
+        const theme = 'const isDark = element?.dataset.theme === "dark";';
+        const watch = 'attributeFilter: ["data-theme"]';
+        if (!code.includes(EMPHASIS_RGB_NEEDLE) || !code.includes(theme) || !code.includes(watch)) {
           throw new Error(
             "上游 palette.ts 的 edgeActiveRgb 写法变了：请同步更新 build.mjs 的补丁点。\n"
             + `期望片段：\n${EMPHASIS_RGB_NEEDLE}`,
           );
         }
-        return { code: code.replace(EMPHASIS_RGB_NEEDLE, EMPHASIS_RGB_PATCHED), map: null };
+        return { code: code.replace(EMPHASIS_RGB_NEEDLE, EMPHASIS_RGB_PATCHED)
+          .replace(theme, 'const isDark = element?.dataset.theme === "dark" || element?.classList.contains("dark") === true;')
+          .replace(watch, 'attributeFilter: ["data-theme", "class"]'), map: null };
       }
       return null;
     },

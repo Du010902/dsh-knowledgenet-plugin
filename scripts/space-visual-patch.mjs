@@ -16,7 +16,7 @@ export function patchSpaceVisuals(source) {
   replace('  uniform vec3 uRim;', '  varying vec2 vNodePoint;\n  varying float vDistance;\n  uniform vec3 uRim;');
   replace('    vec3 n = normalize(vViewNormal);\n    vec2 p = vec2(n.x, n.y);\n    float s = length(p);', '    vec2 p = vNodePoint;\n    float s = length(p);\n    float softness = mix(0.025, 0.23, vDistance);\n    float coverage = 1.0 - smoothstep(1.0 - softness, 1.0 + softness, s);\n    if (coverage < 0.015) discard;');
   replace('    col = mix(col, strokeColor, stroke * mix(0.65, 0.18, vDim));', '    col = mix(col, strokeColor, stroke * mix(0.4, 0.12, vDim) * (1.0 - vDistance));');
-  replace('    gl_FragColor = vec4(col, mix(1.0, uDimAlpha, vDim));', '    col = mix(col, vTint, 0.65);\n    gl_FragColor = vec4(col, coverage * mix(1.0, 0.45, vDistance) * mix(1.0, 0.82, vDim));');
+  replace('    gl_FragColor = vec4(col, mix(1.0, uDimAlpha, vDim));', '    col = mix(col, vTint, 0.65);\n    gl_FragColor = vec4(col, coverage * mix(1.0, 0.66, vDistance) * mix(1.0, 0.9, vDim));');
   replace(`        const basePixels = Math.max(
           NODE_MIN_PIXELS,
           Math.min(NODE_MAX_PIXELS, (graph.radius[i] ?? 4) / worldPerPixel),

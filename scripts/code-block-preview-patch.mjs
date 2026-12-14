@@ -60,5 +60,17 @@ export function patchCodeBlockPreview(code) {
   if (occurrences !== 1) {
     throw new Error(`Code-block preview patch target changed (expected 1 occurrence, found ${occurrences})`);
   }
-  return code.replace(CODE_BLOCK_PREVIEW_NEEDLE, REPLACEMENT);
+  // Keep the Vue preview and its normal edit / read mode in charge of the DOM.
+  // A palette update never has to replace a ProseMirror node or edit its source.
+  const watch = "    watch(\n      () => [props.text.value, props.language.value],";
+  if (code.split(watch).length !== 2) throw new Error("Code-block preview watch target changed");
+  return code.replace(CODE_BLOCK_PREVIEW_NEEDLE, REPLACEMENT).replace(watch, `
+    const knPalette = ref(0);
+    const knRefreshPreview = () => {
+      if (/^(mermaid|mmd)$/i.test(String(props.language.value).trim())) knPalette.value++;
+    };
+    onMounted(() => props.codemirror.dom.addEventListener("kn-mermaid-theme", knRefreshPreview));
+    onUnmounted(() => props.codemirror.dom.removeEventListener("kn-mermaid-theme", knRefreshPreview));
+    watch(
+      () => [props.text.value, props.language.value, knPalette.value],`);
 }

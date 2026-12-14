@@ -42,6 +42,7 @@ import { deleteColumn, deleteRow, deleteTable, goToNextCell } from "@milkdown/ki
 import type { EditorView as ProseMirrorView } from "@milkdown/kit/prose/view";
 import { Fragment, type Node as ProseMirrorNode } from "@milkdown/kit/prose/model";
 import { NodeSelection, TextSelection } from "@milkdown/kit/prose/state";
+import { closeHistory } from "@milkdown/kit/prose/history";
 import { setBlockType, splitBlock } from "@milkdown/kit/prose/commands";
 import { replaceAll } from "@milkdown/kit/utils";
 import { EditorView } from "@codemirror/view";
@@ -113,6 +114,7 @@ import {
   tableEntryHideReason,
   tableEntryPosition,
   tablePopoverPosition,
+  tableContextPosition,
   type TableAlignment,
   type TableEntryHideReason,
   type TableMenuAction,
@@ -376,7 +378,7 @@ function ensureImageDisplay(
   raw: string,
   target: Record<string, unknown> | undefined,
   cache: Map<string, string>,
-  inflight: Set<string>,
+  inflight: Map<string, Set<HTMLImageElement>>,
   report: ((step: string, detail?: unknown) => void) | undefined,
 ): void {
   const key = `${raw}\u0000${String(target?.root ?? target?.sessionId ?? "")}`;
@@ -385,36 +387,36 @@ function ensureImageDisplay(
     if (image.getAttribute("src") !== cached) image.setAttribute("src", cached);
     return;
   }
-  /* 有一张正在取 ⇒ 先把这次注定 404 的请求掐掉 ✓（别等它回来 ✗） */
-  if (inflight.has(key)) {
-    holdNoteImagePlaceholder(image, report);
+  // 同一张图可能在正文中出现多次，或者首个节点在加载期间被重建。
+  holdNoteImagePlaceholder(image, report);
+  const pending = inflight.get(key);
+  if (pending) {
+    pending.add(image);
     return;
   }
-  inflight.add(key);
-  holdNoteImagePlaceholder(image, report);
+  const waiting = new Set([image]);
+  inflight.set(key, waiting);
   const wanted = imageDisplayUrl(GRAPH_API_ROUTE, raw, target);
   void fetch(wanted)
     .then(async (response) => {
       if (response.ok !== true) throw new Error(`image-http-${response.status}`);
       const blob = await response.blob();
-      if (!image.isConnected) return;
+      if (inflight.get(key) !== waiting) return;
+      const current = [...waiting].filter(node => node.isConnected && node.getAttribute("data-kn-raw-src") === raw);
+      if (current.length === 0) return;
       const url = URL.createObjectURL(blob);
       cache.set(key, url);
-      if (image.isConnected) image.setAttribute("src", url);
+      for (const image of current) {
+        if (image.isConnected) image.setAttribute("src", url);
+      }
       report?.("image-src-ready", { path: raw, bytes: blob.size });
     })
     .catch((error: unknown) => {
       report?.("image-load-failed", { path: raw, error: String(error), url: wanted });
     })
-    .finally(() => { inflight.delete(key); });
+    .finally(() => { if (inflight.get(key) === waiting) inflight.delete(key); });
 }
 
-/**
- * 遍历编辑器里的图片，把库内相对路径的都换成 blob URL ✓。
- *
- * @param root - 编辑器根 ✓。
- * @param target - 当前库目标 ✓。
- */
 const imageLoadListeners = new WeakSet<HTMLImageElement>();
 
 /** Convert Crepe's saved height to a width so narrow containers preserve the image ratio. */
@@ -439,15 +441,15 @@ function fitNoteImage(image: HTMLImageElement): void {
 }
 
 function applyImageSources(
-  root: HTMLElement,
+  images: Iterable<HTMLImageElement>,
   target: Record<string, unknown> | undefined,
   cache: Map<string, string>,
-  inflight: Set<string>,
+  inflight: Map<string, Set<HTMLImageElement>>,
   report: ((step: string, detail?: unknown) => void) | undefined,
   /** 悬停提示 ✓（`点击查看大图` ✓；`undefined` = 不写 ✓）。见下面那段"很糊"的说明 ✓ */
   zoomHint: string | undefined,
 ): void {
-  for (const image of root.querySelectorAll<HTMLImageElement>("img")) {
+  for (const image of images) {
     fitNoteImage(image);
     /*
      * **悬停给一句提示** ✓（用户实测：插入的图片"会变得很糊"✗）：
@@ -456,9 +458,15 @@ function applyImageSources(
      * `title` 不在图片观察器的过滤范围里 ✓（只盯 `src` / `style` ✓）⇒ 不会自激 ✓。
      */
     if (zoomHint !== undefined && image.title !== zoomHint) image.title = zoomHint;
-    const raw = image.getAttribute("data-kn-raw-src") ?? image.getAttribute("src");
-    if (raw === null || !isLibraryRelativeImageSrc(raw)) continue;
-    image.setAttribute("data-kn-raw-src", raw);
+    const src = image.getAttribute("src");
+    const raw = src === IMAGE_PLACEHOLDER_SRC || src?.startsWith("blob:")
+      ? image.getAttribute("data-kn-raw-src")
+      : src;
+    if (raw === null || !isLibraryRelativeImageSrc(raw)) {
+      image.removeAttribute("data-kn-raw-src");
+      continue;
+    }
+    if (image.getAttribute("data-kn-raw-src") !== raw) image.setAttribute("data-kn-raw-src", raw);
     ensureImageDisplay(image, raw, target, cache, inflight, report);
   }
 }
@@ -809,10 +817,12 @@ function listMarkerAfterHardbreak(view: ProseMirrorView, from: number, to: numbe
     }
   }
   if (breakIndex < 0 || breakEnd < 0) return false;
-  const marker = state.doc.textBetween(contentStart + breakEnd, from, "");
+  const marker = state.doc.textBetween(contentStart + breakEnd, from, "", "\uFFFC");
   if (!/^(?:[*+-]|\d{1,9}[.)])$/.test(marker)) return false;
   const beforeNodes = children.slice(0, breakIndex);
-  const afterNodes = children.filter((_, i) => starts[i]! >= offset);
+  // The marker and the following text can be in one text node. Cut at the
+  // cursor, preserving the rest of the text, inline marks and inline atoms.
+  const suffix = paragraph.content.cut(offset);
   const paragraphType = paragraph.type;
   const beforeText = beforeNodes.map((node) => node.textContent).join("").trim();
   const beforeHasAtom = beforeNodes.some((node) => node.isAtom);
@@ -823,9 +833,7 @@ function listMarkerAfterHardbreak(view: ProseMirrorView, from: number, to: numbe
     /* list_item 的内容模型以 paragraph 开头（`paragraph block*`）⇒ 不能直接塞一个列表做首块 ✗ */
     inserted.push(paragraphType.create(paragraph.attrs, Fragment.empty));
   }
-  const itemParagraph = afterNodes.length === 0
-    ? paragraphType.create(paragraph.attrs, Fragment.empty)
-    : paragraphType.create(paragraph.attrs, Fragment.fromArray(afterNodes));
+  const itemParagraph = paragraphType.create(paragraph.attrs, suffix);
   const itemType = state.schema.nodes.list_item;
   if (itemType === undefined) return false;
   const item = itemType.create(null, itemParagraph);
@@ -847,7 +855,7 @@ function listMarkerAfterHardbreak(view: ProseMirrorView, from: number, to: numbe
   const paragraphPos = $from.before(depth);
   let transaction;
   try {
-    transaction = state.tr.replaceWith(
+    transaction = closeHistory(state.tr).replaceWith(
       paragraphPos,
       paragraphPos + paragraph.nodeSize,
       inserted.concat([list]),
@@ -864,6 +872,70 @@ function listMarkerAfterHardbreak(view: ProseMirrorView, from: number, to: numbe
     transaction.setSelection(TextSelection.near(transaction.doc.resolve(caret)));
   }
   view.dispatch(transaction.scrollIntoView());
+  return true;
+}
+
+/** Home/End, arrows and a native selection can precede selectionchange by one
+ * frame. Resolve the visible endpoints before applying a structural edit. */
+function syncTextSelection(view: ProseMirrorView): void {
+  const { state } = view;
+  if (view.composing || !view.hasFocus() || !(state.selection instanceof TextSelection)) return;
+  const tree = view.root as Document | (ShadowRoot & { getSelection?: () => Selection | null });
+  const native = tree.getSelection?.() ?? view.dom.ownerDocument.getSelection();
+  if (!native?.anchorNode || !native.focusNode || !view.dom.contains(native.anchorNode)
+    || !view.dom.contains(native.focusNode)) return;
+  let anchor: number;
+  let head: number;
+  try {
+    anchor = view.posAtDOM(native.anchorNode, native.anchorOffset);
+    head = view.posAtDOM(native.focusNode, native.focusOffset);
+  } catch { return; } // A node view is still mounting.
+  if (anchor === state.selection.anchor && head === state.selection.head) return;
+  if (Math.min(anchor, head) < 0 || Math.max(anchor, head) > state.doc.content.size) return;
+  const start = state.doc.resolve(anchor);
+  const end = state.doc.resolve(head);
+  if (!start.parent.inlineContent || !end.parent.inlineContent || start.parent.type.spec.code || end.parent.type.spec.code) return;
+  view.dispatch(state.tr.setSelection(new TextSelection(start, end)).setMeta("addToHistory", false));
+}
+
+/** Only a paragraph immediately inside a task owns this shortcut. In particular
+ * a plain child item, a table or a formula cannot toggle the surrounding task. */
+function toggleCurrentTask(view: ProseMirrorView): boolean {
+  const { selection, tr } = view.state;
+  if (!(selection instanceof TextSelection) || !selection.empty) return false;
+  const { $from } = selection;
+  if ($from.depth < 2 || $from.parent.type.name !== "paragraph") return false;
+  const depth = $from.depth - 1;
+  const item = $from.node(depth);
+  if (item.type.name !== "list_item" || typeof item.attrs.checked !== "boolean") return false;
+  const pos = $from.before(depth);
+  const next = closeHistory(tr).setNodeMarkup(pos, undefined, { ...item.attrs, checked: !item.attrs.checked });
+  next.setSelection(TextSelection.create(next.doc, selection.from));
+  if (view.state.storedMarks) next.setStoredMarks(view.state.storedMarks);
+  view.dispatch(next.scrollIntoView());
+  return true;
+}
+
+/** A single web address pasted over ordinary text becomes its link. Keep
+ * compound selections, literal code and plain-paste on their original paths. */
+function pasteLinkOverText(view: ProseMirrorView, text: string): boolean {
+  const { selection, schema, doc } = view.state;
+  const link = schema.marks.link;
+  if (!link || !(selection instanceof TextSelection) || selection.empty ||
+      !selection.$from.sameParent(selection.$to) || !selection.$from.parent.type.allowsMarkType(link)) return false;
+  const href = text.trim();
+  if (!/^https?:\/\/[^\s<>\\]+$/i.test(href)) return false;
+  try { new URL(href); } catch { return false; }
+  const { from, to } = selection;
+  let canLink = true;
+  doc.nodesBetween(from, to, node => {
+    if (node.isInline && (!node.isText || node.marks.some(mark =>
+      mark.type.spec.code || mark.type.excludes(link) && mark.type !== link))) canLink = false;
+  });
+  if (!canLink || !doc.textBetween(from, to).trim()) return false;
+  const tr = closeHistory(view.state.tr).addMark(from, to, link.create({ href }));
+  tr.setSelection(TextSelection.create(tr.doc, to)).removeStoredMark(link);
+  view.dispatch(tr.scrollIntoView());
   return true;
 }
 
@@ -908,11 +980,15 @@ async function writeCodeBlockClipboard(payload: { language: string; code: string
  * @param root - 编辑器根节点 ✓（只看它里面的表格 ✓）。
  */
 function applyTableMinWidths(root: HTMLElement): void {
-  for (const table of root.querySelectorAll<HTMLTableElement>(".milkdown-table-block table, table")) {
+  // 集中测量，再统一写入，避免每张表格写入后都触发下一次样式重算。
+  const widths = Array.from(root.querySelectorAll<HTMLTableElement>("table"), table => {
     const columns = table.querySelector("tr")?.children.length ?? 0;
     const fontPx = Number.parseFloat(window.getComputedStyle(table).fontSize);
     const wanted = tableMinWidth(columns, fontPx);
     const next = wanted > 0 ? `${wanted}px` : "";
+    return { table, next };
+  });
+  for (const { table, next } of widths) {
     if (table.style.minWidth !== next) table.style.minWidth = next;
   }
 }
@@ -1251,7 +1327,7 @@ export function MarkdownRichEditor(props: {
   /** 库内图片 ⇒ blob URL 的缓存 ✓（同一张只取一次 ✓；卸载时统一 revoke ✓） */
   const imageCacheRef = useRef<Map<string, string>>(new Map());
   /** 正在取图的 key ✓（防并发重复取 ✓） */
-  const imageInflightRef = useRef<Set<string>>(new Set());
+  const imageInflightRef = useRef(new Map<string, Set<HTMLImageElement>>());
   /**
    * **原图预览要显示的那张图** ✓（`null` = 没开 ✓）。
    *
@@ -1272,7 +1348,8 @@ export function MarkdownRichEditor(props: {
    * 表格入口当前该在哪（`null` = 不显示 ✓）。
    * 只由**编辑器 selection** 决定 ✓（不靠鼠标悬停推断 ✗）。
    */
-  const contextPointRef = useRef<{ top: number; right: number } | null>(null);
+  const contextPointRef = useRef<{ top: number; left: number } | null>(null);
+  const measureTablesRef = useRef(true);
   const [menu, setMenu] = useState<TableMenuAnchor | null>(null);
   /** 完整动作菜单是否展开（**点开才出现** ✓；复查要求"一个轻量入口，按需展开" ✓） */
   const [menuOpen, setMenuOpen] = useState(false);
@@ -1311,6 +1388,7 @@ export function MarkdownRichEditor(props: {
     setMenu(null);
     setMenuOpen(false);
     menuBlockRef.current = null;
+    contextPointRef.current = null;
     if (hideReasonRef.current === reason) return;
     hideReasonRef.current = reason;
     entryHiddenReportedRef.current = true;
@@ -1448,20 +1526,12 @@ export function MarkdownRichEditor(props: {
       hideEntry("no-block");
       return;
     }
-    /*
-     * **表格宽度下限**先算好 ✓（用户实测：13 列被压成"一个字一行"✗ ⇒ 列多要出下方横条 ✓）。
-     * 放在 `syncMenu` 里是因为它已经按帧跑在"内容/结构变了"之后 ✓（派发、滚动都触发 ✓），
-     * 不必再加一个观察器 ✗；函数自己带值比较 ⇒ 不会自激 ✓。
-     */
-    applyTableMinWidths(host);
-    applyImageSources(
-      host,
-      props.target as Record<string, unknown> | undefined,
-      imageCacheRef.current,
-      imageInflightRef.current,
-      (step, detail) => { reportRef.current?.(step, detail); },
-      tRef.current("imageViewerOpenHint"),
-    );
+    // 正文滚动和光标移动不改变表格列数，避免逐帧读取整篇文档的样式。
+    if (measureTablesRef.current) {
+      measureTablesRef.current = false;
+      applyTableMinWidths(host);
+    }
+    if (menuBlockRef.current === null) return;
 
     const context = readTableContext(view.state);
     /*
@@ -1526,7 +1596,10 @@ export function MarkdownRichEditor(props: {
     }
     entryHiddenReportedRef.current = false;
     hideReasonRef.current = null;
-    const popover = contextPointRef.current ?? tablePopoverPosition(entry, containerRect, container.scrollTop);
+    const point = contextPointRef.current;
+    const popover = point === null
+      ? tablePopoverPosition(entry, containerRect, container.scrollTop)
+      : tableContextPosition(point, container.clientWidth, container.clientHeight, container.scrollTop);
     /*
      * 对齐高亮与"行列移动能不能用"都**只看目标表格里的选区** ✓：
      * 悬停的是 B、光标还在 A 时，先不要拿 A 的状态去点亮 B 的菜单 ✗
@@ -1582,8 +1655,7 @@ export function MarkdownRichEditor(props: {
    * 先把光标放进它的第一个单元格 ✓ —— 复查要求"操作目标来自最后有效单元格选区，
    * 不能通过改变选区来显示入口"✓：显示入口时**没有**动选区，只有用户点开才动 ✓。
    */
-  const syncMenuRef = useRef<() => void>(() => {});
-  const openMenu = useCallback((): void => {
+  const openMenu = useCallback((selected?: HTMLElement): void => {
     const view = viewRef.current;
     if (view === null) return;
     const inTable = readTableContext(view.state).inTable;
@@ -1592,14 +1664,15 @@ export function MarkdownRichEditor(props: {
      * **锁定操作对象** ✓（复查"打开菜单期间锁定操作对象，避免跨表格误操作"✓）：
      * 锚定"现在就用的那张"（悬停优先 → 选区 ✓，与 `syncMenu` 同一套规则 ✓）。
      */
-    const locked = resolveTableTarget({ locked: null, hovered: hoverBlockRef.current, selection: selectionBlock });
+    const locked = resolveTableTarget({ locked: selected ?? null, hovered: hoverBlockRef.current, selection: selectionBlock });
+    if (locked === null) return;
     menuBlockRef.current = locked;
     /*
      * 光标**不在**这张表格里（悬停就显示入口的情形 ✓）⇒ 先把光标放进它的第一个单元格 ✓。
      * 复查要求"操作目标来自最后有效单元格选区，**不能通过改变选区来显示入口**"✓：
      * 显示入口时一个事务都不发 ✓，只有用户点开才动这一下 ✓。
      */
-    if (locked !== null && selectionBlock !== locked) {
+    if (selectionBlock !== locked) {
       try {
         const tablePos = view.posAtDOM(locked, 0);
         const caret = firstCaretInTable(view.state, tablePos);
@@ -1612,17 +1685,14 @@ export function MarkdownRichEditor(props: {
         reportRef.current?.("table-entry-focus-failed", String(error));
       }
     }
+    // 与打开状态一起提交新位置和禁用项，避免短暂显示上次的菜单或聚焦已禁用项。
     setMenuOpen(true);
-    /* 位置要等下一帧（光标可能刚被放进表格 ✓）⇒ 走同一套 rAF 合并 ✓ */
-    if (menuFrameRef.current !== null) return;
-    menuFrameRef.current = requestAnimationFrame(() => {
-      menuFrameRef.current = null;
-      syncMenuRef.current();
-    });
-  }, []);
+    syncMenu();
+  }, [syncMenu]);
 
   /** 合并到下一帧再算 ✓（点击、方向键、输入、输入法结束、容器尺寸/滚动都会走这里 ✓） */
   const scheduleMenu = useCallback((): void => {
+    if (!measureTablesRef.current && menuBlockRef.current === null) return;
     if (menuFrameRef.current !== null) return;
     menuFrameRef.current = requestAnimationFrame(() => {
       menuFrameRef.current = null;
@@ -1635,13 +1705,10 @@ export function MarkdownRichEditor(props: {
     setMenuOpen(false);
     /* 关掉菜单 ⇒ **解锁**操作对象 ✓（下次按悬停/选区重新决定 ✓） */
     menuBlockRef.current = null;
+    contextPointRef.current = null;
     viewRef.current?.focus();
   }, []);
 
-  /* `openMenu` 定义在前面 ⇒ 用 ref 指向最新的 `syncMenu` ✓（避免"先用后定义"✗） */
-  useEffect(() => {
-    syncMenuRef.current = syncMenu;
-  }, [syncMenu]);
 
   /**
    * **点正文下方那块空白 ⇒ 落到"末尾的空段落"** ✓（用户实测：在最后一个块下面点一下毫无反应，
@@ -1829,8 +1896,9 @@ export function MarkdownRichEditor(props: {
      * ⇒ 与其把异常丢进事件处理器（ErrorBoundary 只接渲染错误 ✗），不如查一次并安静收起 ✓。
      */
     if (
-      crepe === null || view === null || !readyRef.current || failedRef.current
+      crepe === null || view === null || !readyRef.current || failedRef.current || readOnlyRef.current
       || !readTableContext(view.state).inTable
+      || selectionTableBlock(view) !== menuBlockRef.current
     ) {
       setMenu(null);
       setMenuOpen(false);
@@ -1927,6 +1995,7 @@ export function MarkdownRichEditor(props: {
      * 用共享的 disposedRef 会被第二遍重置 ⇒ 第一遍的实例"复活" ✗。
      */
     let cancelled = false;
+    measureTablesRef.current = true;
     disposedRef.current = false;
     readyRef.current = false;
     failedRef.current = false;
@@ -2205,6 +2274,10 @@ export function MarkdownRichEditor(props: {
      * 点击、方向键、输入、输入法结束都会走到 `scheduleMenu` ✓（rAF 合并 ✓）。
      */
     const onSelectionChanged = (): void => { scheduleMenu(); };
+    const remeasureTables = (): void => {
+      measureTablesRef.current = true;
+      scheduleMenu();
+    };
     root.addEventListener("pointerup", onSelectionChanged, true);
     root.addEventListener("keyup", onSelectionChanged, true);
     /*
@@ -2286,7 +2359,7 @@ export function MarkdownRichEditor(props: {
     root.addEventListener("focusin", onSelectionChanged, true);
     root.addEventListener("compositionend", onSelectionChanged, true);
     document.addEventListener("selectionchange", onSelectionChanged);
-    window.addEventListener("resize", onSelectionChanged);
+    window.addEventListener("resize", remeasureTables);
     /*
      * **Shadow DOM 里的选区事件**：面板整个跑在 ShadowRoot 内 ✓，
      * 选区变化不一定在 `document` 上冒出来（`document.getSelection()` 也看不到影子树里的选区 ✗）
@@ -2695,6 +2768,7 @@ export function MarkdownRichEditor(props: {
       // Embedded inputs and CodeMirror own their clipboard and selection.
       if (target === null || !view.dom.contains(target)
         || target.closest("input, textarea, select, .cm-editor, [contenteditable='false']") !== null) return;
+      syncTextSelection(view);
       const html = clip.getData("text/html");
       const plain = clip.getData("text/plain");
       const knMime = clip.getData(KN_CODE_BLOCK_MIME);
@@ -2757,6 +2831,11 @@ export function MarkdownRichEditor(props: {
         ?? richHtml
         ?? plainCode;
       if (payload === null) {
+        if (knMime === "" && !clip.files?.length && pasteLinkOverText(view, plain)) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          return;
+        }
         /* 没命中载荷 ⇒ **不拦** ✓，只把纯文本记下来（万一被 Markdown 拆散，提示条上还能一键补救 ✓） */
         if (plain !== "") props.onPasteText?.(plain);
         return;
@@ -2772,22 +2851,38 @@ export function MarkdownRichEditor(props: {
       });
     };
     root.addEventListener("paste", onPastePayload, true);
+    // 键盘打开菜单时锚定光标所在的单元格，不受鼠标最后悬停的表格影响。
+    const onTableMenuKey = (event: KeyboardEvent): void => {
+      if (event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229
+        || event.altKey || event.ctrlKey || event.metaKey || readOnlyRef.current) return;
+      const view = viewRef.current;
+      const body = root.closest<HTMLElement>(".kn-editor-body");
+      if (!body || !view?.editable || !view.hasFocus() || !readTableContext(view.state).inTable) return;
+      const block = selectionTableBlock(view);
+      if (!block) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const rect = body.getBoundingClientRect();
+      const caret = view.coordsAtPos(view.state.selection.head);
+      contextPointRef.current = { left: caret.left - rect.left, top: caret.bottom - rect.top + body.scrollTop };
+      openMenu(block);
+    };
     const onTableContext = (event: Event): void => {
       const mouse = event as MouseEvent;
       const element = event.target as Element | null;
       const cell = element?.closest("td, th");
       const view = viewRef.current;
-      if (!cell || !view || readOnlyRef.current) return;
+      const body = root.closest<HTMLElement>(".kn-editor-body");
+      const block = cell?.closest<HTMLElement>(".milkdown-table-block");
+      if (!cell || !block || !body || !view || readOnlyRef.current) return;
       event.preventDefault(); event.stopPropagation();
-      menuBlockRef.current = cell.closest<HTMLElement>(".milkdown-table-block");
       const hit = view.posAtCoords({ left: mouse.clientX, top: mouse.clientY });
       const pos = hit?.pos ?? view.posAtDOM(cell, 0);
       view.dispatch(view.state.tr.setSelection(TextSelection.near(view.state.doc.resolve(pos))));
-      const body = root.closest<HTMLElement>(".kn-editor-body");
-      if (!body) return;
       const rect = body.getBoundingClientRect();
-      contextPointRef.current = { top: Math.max(0, Math.min(mouse.clientY - rect.top, rect.height - 282)) + body.scrollTop, right: Math.max(8, rect.right - Math.min(mouse.clientX + 220, rect.right - 8)) };
-      syncMenuRef.current(); setMenuOpen(true);
+      contextPointRef.current = { top: mouse.clientY - rect.top + body.scrollTop, left: mouse.clientX - rect.left };
+      openMenu(block);
     };
     const readTextSelection = (): void => {
       const tree = root.getRootNode() as Document | (ShadowRoot & { getSelection?: () => Selection | null });
@@ -2808,9 +2903,24 @@ export function MarkdownRichEditor(props: {
       const rect = view.coordsAtPos(from);
       props.onSelectionText?.(text ? { text, top: Math.max(8, rect.top - 38), left: Math.max(8, Math.min(rect.left, window.innerWidth - 200)) } : null);
     };
-    const onTextSelection = (): void => { requestAnimationFrame(readTextSelection); };
+    let textFrame: number | null = null;
+    const cancelTextSelection = (): void => {
+      if (textFrame !== null) cancelAnimationFrame(textFrame);
+      textFrame = null;
+    };
+    const onTextSelection = (): void => {
+      if (!props.onSelectionText || textFrame !== null) return;
+      textFrame = requestAnimationFrame(() => {
+        textFrame = null;
+        if (!cancelled) readTextSelection();
+      });
+    };
     root.addEventListener("contextmenu", onTableContext, true);
-    const clearTextSelection = (): void => { props.onSelectionText?.(null); };
+    root.addEventListener("keydown", onTableMenuKey, true);
+    const clearTextSelection = (): void => {
+      cancelTextSelection();
+      props.onSelectionText?.(null);
+    };
     root.closest(".kn-editor-body")?.addEventListener("scroll", clearTextSelection, true);
     window.addEventListener("resize", clearTextSelection);
     root.addEventListener("pointerup", onTextSelection);
@@ -2822,7 +2932,7 @@ export function MarkdownRichEditor(props: {
      * ② `.table-wrapper` 横向滚动会改变"可见表格范围"⇒ 用**捕获**阶段接住后代滚动 ✓。
      */
     const container = root.closest<HTMLElement>(".kn-editor-body");
-    const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(() => { scheduleMenu(); }) : null;
+    const resizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(remeasureTables) : null;
     if (container !== null) {
       resizeObserver?.observe(container);
       container.addEventListener("scroll", onSelectionChanged, true);
@@ -2869,20 +2979,38 @@ export function MarkdownRichEditor(props: {
      */
     const hasImage = (node: Node): boolean => node.nodeType === 1
       && ((node as Element).tagName === "IMG" || (node as Element).querySelector?.("img") !== null);
+    const refreshImages = (images: Iterable<HTMLImageElement>): void => {
+      applyImageSources(
+        images,
+        props.target as Record<string, unknown> | undefined,
+        imageCacheRef.current,
+        imageInflightRef.current,
+        (step, detail) => { reportRef.current?.(step, detail); },
+        tRef.current("imageViewerOpenHint"),
+      );
+    };
     const imageObserver = typeof MutationObserver === "function"
       ? new MutationObserver((records) => {
-        const touched = records.some((record) => record.type === "attributes"
-          ? (record.target as Element).tagName === "IMG"
-          : record.type === "childList" && [...record.addedNodes].some(hasImage));
-        if (!touched) return;
-        applyImageSources(
-          root,
-          props.target as Record<string, unknown> | undefined,
-          imageCacheRef.current,
-          imageInflightRef.current,
-          (step, detail) => { reportRef.current?.(step, detail); },
-          tRef.current("imageViewerOpenHint"),
-        );
+        const touched = new Set<HTMLImageElement>();
+        let tableChanged = false;
+        for (const record of records) {
+          if (record.type === "attributes") {
+            if ((record.target as Element).tagName === "IMG") touched.add(record.target as HTMLImageElement);
+            continue;
+          }
+          // 列的增删可能只替换 tr 中的单元格，不会重建整个表格。
+          if (/^(TABLE|THEAD|TBODY|TR)$/.test((record.target as Element).tagName)) tableChanged = true;
+          for (const node of record.addedNodes) {
+            if (node.nodeType !== 1) continue;
+            const element = node as Element;
+            if (!tableChanged && (element.tagName === "TABLE" || element.querySelector("table"))) tableChanged = true;
+            if (!hasImage(node)) continue;
+            if (element.tagName === "IMG") touched.add(element as HTMLImageElement);
+            else element.querySelectorAll("img").forEach(image => touched.add(image));
+          }
+        }
+        if (tableChanged) remeasureTables();
+        if (touched.size > 0) refreshImages([...touched].filter(image => root.contains(image)));
       })
       : null;
     imageObserver?.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "style"] });
@@ -3027,6 +3155,15 @@ export function MarkdownRichEditor(props: {
            */
           handleKeyDown: (targetView, event) => {
             const editable = targetView.editable && !event.isComposing && event.keyCode !== 229;
+            if (editable && !event.defaultPrevented && event.key === "Enter" && !event.altKey) {
+              syncTextSelection(targetView);
+            }
+            if (editable && !event.defaultPrevented && !readOnlyRef.current && event.key === "Enter"
+              && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
+              && !event.repeat && toggleCurrentTask(targetView)) {
+              event.preventDefault();
+              return true;
+            }
             /*
              * Enter / Shift+Enter：表格单元格内不逃出表格、空标题不残留 `#`、标题内不插非法软换行
              * （用户 2026-10-30 审核 ✓，见 `handleEnterNewline` ✓）。
@@ -3145,7 +3282,8 @@ export function MarkdownRichEditor(props: {
          * 父面板据此把"编辑器快照"对齐到编辑器自己的写法 ✗（不是用户修改 ✓）。
          */
         reportBaseline(pending);
-        scheduleMenu();
+        if (!imageObserver) refreshImages(root.querySelectorAll("img"));
+        remeasureTables();
         /*
          * **等首帧渲染稳定再显示** ✓（用户第二十二轮："打开笔记时界面一闪而逝" ✗）。
          *
@@ -3185,7 +3323,6 @@ export function MarkdownRichEditor(props: {
       root.removeEventListener("pointerup", onSelectionChanged, true);
       root.removeEventListener("keyup", onSelectionChanged, true);
       root.removeEventListener("pointerdown", onOutsideCodeMirrorPointerDown, true);
-      root.removeEventListener("pointerdown", onOutsideCodeMirrorPointerDown, true);
       root.removeEventListener("keydown", onCodeBlockModEnter, true);
       root.removeEventListener("focusout", onCodeMirrorFocusOut, true);
       root.removeEventListener("focusin", onSelectionChanged, true);
@@ -3215,13 +3352,15 @@ export function MarkdownRichEditor(props: {
       root.removeEventListener("paste", onPastePayload, true);
       root.removeEventListener("keydown", onEditorShortcut, true);
       root.removeEventListener("contextmenu", onTableContext, true);
+      root.removeEventListener("keydown", onTableMenuKey, true);
       root.closest(".kn-editor-body")?.removeEventListener("scroll", clearTextSelection, true);
       window.removeEventListener("resize", clearTextSelection);
       root.removeEventListener("pointerup", onTextSelection);
       root.removeEventListener("keyup", onTextSelection);
+      cancelTextSelection();
       document.removeEventListener("selectionchange", onSelectionChanged);
       shadowRoot?.removeEventListener("selectionchange", onSelectionChanged);
-      window.removeEventListener("resize", onSelectionChanged);
+      window.removeEventListener("resize", remeasureTables);
       resizeObserver?.disconnect();
       languageObserver?.disconnect();
       imageObserver?.disconnect();
@@ -3287,7 +3426,11 @@ export function MarkdownRichEditor(props: {
    * 不会把同页面别的编辑器/别的实例的菜单误认成自己的 ✓。
    */
   useEffect(() => {
-    if (!menuOpen) return undefined;
+    if (!menuOpen) {
+      menuBlockRef.current = null;
+      contextPointRef.current = null;
+      return undefined;
+    }
     const onPointerDown = (event: Event): void => {
       const path = typeof event.composedPath === "function" ? event.composedPath() : [];
       if (pathHitsNodes(path, [entryNodeRef.current, menuNodeRef.current])) return;

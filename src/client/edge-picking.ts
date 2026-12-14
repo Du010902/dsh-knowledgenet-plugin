@@ -109,6 +109,7 @@ function distanceToSegment(px: number, py: number, a: ScreenPoint, b: ScreenPoin
  * @param x - 光标 x（画布内）。
  * @param y - 光标 y（画布内）。
  * @param tolerance - 命中带宽（像素）。
+ * @param projected - 本次节点拾取已算好的投影，按节点下标排列。
  * @returns 边下标；没命中 ⇒ null。
  */
 export function pickClippedEdge(
@@ -120,6 +121,7 @@ export function pickClippedEdge(
   x: number,
   y: number,
   tolerance = 6,
+  projected?: ReadonlyArray<ScreenPoint & { visible: boolean }>,
 ): number | null {
   const pointOf = (index: number): Vec3 | null => {
     const px = positions[index * 3];
@@ -134,12 +136,27 @@ export function pickClippedEdge(
   for (let index = 0; index < edges.length; index += 1) {
     const edge = edges[index];
     if (edge === undefined) continue;
-    const a = pointOf(edge.from);
-    const b = pointOf(edge.to);
-    if (a === null || b === null) continue;
-    const segment = clippedEdgeSegment(a, b, basis, viewport, fovDeg);
-    if (segment === null) continue;
-    const distance = distanceToSegment(x, y, segment.a, segment.b);
+    // 常见情况直接复用两端的投影。跨越近裁剪面时仍需计算可见部分的端点。
+    const from = projected?.[edge.from];
+    const to = projected?.[edge.to];
+    if (from?.visible === false && to?.visible === false) continue;
+    let a: ScreenPoint;
+    let b: ScreenPoint;
+    if (from?.visible && to?.visible) {
+      a = from;
+      b = to;
+    } else {
+      const start = pointOf(edge.from);
+      const end = pointOf(edge.to);
+      if (start === null || end === null) continue;
+      const segment = clippedEdgeSegment(start, end, basis, viewport, fovDeg);
+      if (segment === null) continue;
+      a = segment.a;
+      b = segment.b;
+    }
+    if (x < Math.min(a.x, b.x) - bestDistance || x > Math.max(a.x, b.x) + bestDistance ||
+        y < Math.min(a.y, b.y) - bestDistance || y > Math.max(a.y, b.y) + bestDistance) continue;
+    const distance = distanceToSegment(x, y, a, b);
     if (distance < bestDistance) {
       bestDistance = distance;
       best = index;

@@ -1578,28 +1578,117 @@
   border-top: 0;
 }
 
-/* ---------------- 标签页模式：三维视图的自绘 chrome（提示条/状态胶囊）不再画底色与描边 ---------------- */
-
-.kn-root-fill [class^="universe-"],
-.kn-root-fill [class*=" universe-"] {
-  background: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  backdrop-filter: none;
+/* Space canvas. Keep the dot grid visible and reserve surfaces for content that moves over it. */
+.kn-graph-stage {
+  background-image: var(--kn-dot-grid), radial-gradient(ellipse at center,
+    color-mix(in srgb, var(--accent) 4%, transparent), transparent 76%);
+  background-size: 22px 22px, 100% 100%;
 }
-.kn-root-fill .universe-hint {
-  color: var(--secondary); opacity: .84; font-size: 11.5px;
-  white-space: normal; max-width: calc(100% - 32px); line-height: 1.6; text-wrap: pretty;
-}
-.kn-root-fill .universe-status { max-width: calc(100% - 32px); white-space: normal; }
-.kn-root-fill .universe-status .statuslight { flex: none; box-shadow: 0 0 0 3px var(--accent-soft); }
-.kn-root-fill .universe-label {
-  /* The node and line layers move underneath the labels. Keep glyphs sharp even on crossings. */
+.kn-graph-stage .universe { background: transparent; }
+.kn-graph-stage .universe-label {
+  box-sizing: border-box;
+  max-width: min(236px, calc(100% - 16px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 18px;
+  padding-inline: 2px;
+  letter-spacing: normal;
   paint-order: stroke fill;
   -webkit-text-stroke: 2.5px var(--surface);
   text-shadow: 0 0 3px var(--surface);
 }
-.kn-root-fill .universe-label.is-selected { font-weight: 600; }
+.kn-graph-stage .universe-label.is-selected {
+  padding: 2px 8px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--surface));
+  border-radius: 8px;
+  box-shadow: var(--kn-lift);
+  color: var(--accent-text);
+  text-shadow: none;
+  -webkit-text-stroke: 0;
+}
+.kn-graph-stage :is(.universe-hint, .universe-status, .universe-offstage, .universe-tooltip) {
+  box-sizing: border-box;
+  max-width: calc(100% - 16px);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 6px rgb(0 0 0 / 4%);
+  backdrop-filter: blur(8px);
+  color: var(--secondary);
+  border-radius: 10px;
+}
+.kn-graph-stage .universe-status {
+  top: 62px;
+  right: 12px;
+  max-width: calc(100% - 24px);
+  white-space: normal;
+  font-size: 12px;
+}
+.kn-graph-stage .universe-status .statuslight { flex: none; box-shadow: 0 0 0 3px var(--accent-soft); }
+.kn-graph-stage .universe-status[data-state="error"] .statuslight { background: var(--dsw-alias-state-error-primary); }
+.kn-graph-stage :is(.universe-hint, .universe-offstage) {
+  left: 50%;
+  bottom: 11px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  white-space: nowrap;
+  width: max-content;
+  padding: 6px 12px;
+  gap: clamp(8px, 3cqw, 18px);
+  font-size: 12px;
+  line-height: 18px;
+  overflow: hidden;
+}
+.kn-graph-stage .universe-hint > span { display: flex; align-items: center; gap: 5px; }
+.kn-graph-stage .universe-hint svg { color: var(--secondary); flex: none; }
+.kn-graph-stage .universe-hint > span + span { padding-left: clamp(8px, 3cqw, 18px); border-left: 1px solid var(--line); }
+.kn-graph-stage kbd {
+  font: 500 11px/16px system-ui, sans-serif;
+  text-align: center;
+  min-width: 1.6em;
+  padding: 0 4px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  box-shadow: 0 1px var(--line);
+  background: var(--kn-subtle);
+  color: var(--text);
+}
+.kn-graph-stage .universe-offstage { cursor: pointer; color: var(--accent-text); border-color: var(--accent); gap: 7px; }
+.kn-graph-stage .universe-offstage:hover { background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+.kn-graph-stage .universe-tooltip {
+  min-width: min(144px, calc(100% - 16px));
+  max-width: min(260px, calc(100% - 16px));
+  grid-template-columns: minmax(0, 1fr);
+  box-shadow: var(--kn-lift);
+  padding: 10px 13px;
+  line-height: 1.5;
+}
+.kn-graph-stage .universe-tooltip strong {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.kn-graph-stage .universe-tooltip span { white-space: normal; color: var(--secondary); }
+.kn-graph-stage .universe-tooltip.is-edge strong { display: flex; gap: 6px; align-items: baseline; }
+.kn-graph-stage .universe-tooltip bdi { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@container (max-width: 390px) {
+  .kn-graph-stage .universe-hint { font-size: 11px; gap: 7px; padding-inline: 8px; }
+  .kn-graph-stage .universe-hint > span + span { padding-left: 7px; }
+}
+@container (max-width: 310px) {
+  .kn-graph-stage .universe-hint > span:nth-child(2) { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kn-graph-stage .universe-tooltip { animation: kn-tooltip-enter 110ms ease-out; }
+  .kn-graph-stage .universe-status[data-state="busy"] { animation: kn-tooltip-enter 140ms 200ms both; }
+}
+@keyframes kn-tooltip-enter { from { opacity: 0; transform: translateY(3px); } }
+.kn-graph-stage .universe-status[data-state="paused"] { animation: kn-space-status-hide 1ms 2500ms forwards; }
+@keyframes kn-space-status-hide { to { visibility: hidden; } }
 .kn-root-fill .graph,
 .kn-root-fill .graph-space,
 .kn-root-fill .universe { border-top: 0; background: transparent; }
@@ -1864,7 +1953,10 @@
 .kn-understanding-dot { width: 7px; height: 7px; border-radius: 50%; background: #c6cbd0; }
 .kn-understanding-button[aria-pressed="true"] .kn-understanding-dot { background: #167346; }
 .kn-understanding-button:disabled { opacity: .6; cursor: wait; }
-.kn-graph[data-understanding="true"] { --todo: #c6cbd0; --success: #167346; }
+.kn-graph[data-understanding="true"] {
+  --todo: #b6bcc5;
+  --success: var(--dsw-alias-state-success-primary);
+}
 
 /* Keep note actions compact and context commands within the editor. */
 .kn-note-relations { flex-shrink: 0; }
@@ -2414,15 +2506,22 @@
 }
 
 .kn-sel {
-  gap: 10px; padding: 6px 6px 6px 12px; border-radius: 12px;
-  box-shadow: var(--kn-lift); background: var(--surface);
+  gap: 10px; padding: 5px 5px 5px 13px; border-radius: 12px;
+  box-shadow: var(--kn-lift);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(10px);
+}
+.kn-sel-title { font-size: 14px; }
+@container (max-width: 480px) {
+  .kn-sel { top: 10px; left: 10px; right: 10px; max-width: none; }
+  .kn-sel-title { flex: 1; max-width: none; }
 }
 .kn-sel-status { gap: 5px; padding: 2px 7px; }
 .kn-sel-status.is-todo { color: var(--secondary); background: var(--kn-subtle); }
 .kn-sel-status.is-todo .kn-sel-status-dot { background: var(--muted); }
 .kn-sel-edit {
-  display: inline-flex; align-items: center; gap: 5px; min-height: 28px;
-  padding-inline: 9px; border: 0; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 5px; min-height: 30px;
+  padding-inline: 10px; border: 0; border-radius: 8px; font-weight: 500;
   color: var(--accent-text); background: var(--accent-soft);
 }
 .kn-sel-edit:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
@@ -2578,9 +2677,6 @@
   .kn-questions-head small { font-size: 11px; }
   .kn-question-group-head { gap: 1px; }
   .kn-question-group-progress svg { display: none; }
-}
-@container (max-width: 600px) {
-  .kn-graph:has(.kn-sel) .universe-status { top: 60px; }
 }
 
 .kn-prompt-backdrop {

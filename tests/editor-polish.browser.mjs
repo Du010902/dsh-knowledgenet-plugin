@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { startEditorBrowser } from "./support/editor-browser.mjs";
 
@@ -36,7 +37,7 @@ const MARKDOWN = [
 ].join("\n");
 
 const setup = `
-window.mountEditor = (width, height) => {
+window.mountEditor = (width, height, markdown) => {
   const app = document.getElementById("app");
   app.style.cssText = "width:" + width + "px;height:" + height + "px;overflow:hidden";
   const theme = document.createElement("style");
@@ -50,7 +51,7 @@ window.mountEditor = (width, height) => {
   window.fetch = async (url, opts = {}) => {
     const body = opts.body ? JSON.parse(opts.body) : { kind:"get", root:new URL(url, location.href).searchParams.get("root") };
     if (body.kind === "get") return window.envelope({ ok:true, library:{ root:"D:/A", libraryId:"lib-editor-polish", name:"笔记" }, nodes, edges:[], goals:[], focusId:"n0", revision:1, understanding:{}, counts:{nodes:1,edges:0} });
-    if (body.kind === "read-node-document") return window.envelope({ ok:true, document:{ nodeId:"n0", title:"注意力机制", text:${JSON.stringify(MARKDOWN)}, path:"Nodes/注意力机制.md", hash:"h1", revision:1 } });
+    if (body.kind === "read-node-document") return window.envelope({ ok:true, document:{ nodeId:"n0", title:"注意力机制", text:markdown, path:"Nodes/注意力机制.md", hash:"h1", revision:1 } });
     if (body.kind === "list-node-questions") return window.envelope({ ok:true, groups:[], questions:[] });
     return window.envelope({ ok:true, plans:[], root:"D:/A", cwd:"D:/A", conversations:[], leaseMs:30000 });
   };
@@ -60,12 +61,16 @@ window.mountEditor = (width, height) => {
 };
 `;
 
-async function openEditor(t, width, height = 760) {
+async function openEditor(t, width, height = 760, markdown = MARKDOWN) {
   const browser = await startEditorBrowser({ extraExports: ["GraphPanel"], setup });
   t.after(() => browser.close());
   const { page, errors } = browser;
   page.setDefaultTimeout(12000);
-  await page.evaluate(([w, h]) => window.mountEditor(w, h), [width, height]);
+  if (markdown.includes("```mermaid")) {
+    const body = await readFile(new URL("../client.mermaid.js", import.meta.url));
+    await page.route("**/api/knowledgenet.mermaid.js*", route => route.fulfill({ contentType: "text/javascript", body }));
+  }
+  await page.evaluate(([w, h, text]) => window.mountEditor(w, h, text), [width, height, markdown]);
   await page.locator(".kn-sel-edit").waitFor();
   await page.locator(".kn-sel-edit").click();
   await page.locator(".kn-editor .ProseMirror").waitFor();
@@ -183,6 +188,61 @@ test("wide editor: block handle removed, tinted responsive toolbar, custom task 
   assert.equal(reduced.editor, "none", "减少动态效果时编辑卡片不做入场动画");
   assert.equal(reduced.toolbar, "none", "减少动态效果时工具栏不做入场动画");
   assert.ok(reduced.task === "0s" || reduced.task === "0s, 0s, 0s", "减少动态效果时任务复选框无过渡");
+  assert.deepEqual(errors, []);
+});
+
+test("320px editor keeps nested lists, wide tables and diagrams within the note", async t => {
+  const markdown = [
+    MARKDOWN,
+    "",
+    "- 一级列表",
+    "  - 二级列表",
+    "    - 三级列表",
+    "      - `getScaledAttentionWeightForEveryCandidateWithAnUnbrokenIdentifier`",
+    "",
+    "111. 三位数起始编号",
+    "112. 第二项",
+    "",
+    "| 符号 | 含义 | 常见维度 |",
+    "| --- | --- | --- |",
+    "| Q | 查询矩阵 | n × d_k |",
+    "",
+    "```mermaid",
+    "graph LR",
+    "  A[问题] --> B[推导] --> C[结果]",
+    "```",
+  ].join("\n");
+  const { page, errors } = await openEditor(t, 320, 720, markdown);
+  // 图表进入可视区域后才加载运行时，先把文末的占位块滚入视口。
+  await page.locator(".milkdown-code-block").last().scrollIntoViewIfNeeded();
+  const diagram = page.locator(".kn-mermaid");
+  await diagram.locator("svg").waitFor();
+  await diagram.hover();
+  const metrics = await page.locator(".kn-editor-body").evaluate(body => {
+    const rect = selector => body.querySelector(selector).getBoundingClientRect();
+    const strip = body.querySelector(".table-wrapper");
+    const nested = body.querySelector("ul ul");
+    const quote = body.querySelector("blockquote > p");
+    return {
+      spill: body.scrollWidth - body.clientWidth,
+      quoteMargins: [getComputedStyle(quote).marginTop, getComputedStyle(quote).marginBottom],
+      indent: rect("ul ul p").left - rect("ul:has(ul) p").left,
+      nestedBottom: getComputedStyle(nested).marginBottom,
+      numberGap: rect('ol[start="111"] p').left - rect('ol[start="111"] .ordered').right,
+      codeRight: rect("ul ul ul ul code").right,
+      bodyRight: body.getBoundingClientRect().right,
+      tableOverflow: strip.scrollWidth - strip.clientWidth,
+      diagramGap: rect(".kn-mermaid svg").top - rect(".kn-mermaid-actions").bottom,
+    };
+  });
+  assert.ok(metrics.spill <= 1, JSON.stringify(metrics));
+  assert.deepEqual(metrics.quoteMargins, ["0px", "0px"]);
+  assert.ok(metrics.indent > 0 && metrics.indent <= 32, JSON.stringify(metrics));
+  assert.equal(metrics.nestedBottom, "0px");
+  assert.ok(metrics.numberGap >= 2, "编号不能与正文重叠");
+  assert.ok(metrics.codeRight <= metrics.bodyRight, "多层列表内的长行内代码需要折行");
+  assert.ok(metrics.tableOverflow > 0, "超宽表格应在自身容器中滚动");
+  assert.ok(metrics.diagramGap >= 0, "复制与下载控件不能遮住图形");
   assert.deepEqual(errors, []);
 });
 

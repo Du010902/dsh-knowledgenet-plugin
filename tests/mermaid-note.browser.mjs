@@ -349,6 +349,13 @@ describe("Mermaid 图块（真实浏览器）", () => {
       assert.equal(facts.errorCount, 0, "现代颜色语法不能让图渲染失败 ✗");
       assert.equal(facts.style.includes("color-mix"), false, "SVG 样式里不许残留 color-mix ✗");
       assert.ok(/18,\s*52,\s*86/.test(facts.style), `主题文字色没有生效：${facts.style.slice(0, 200)}`);
+      await harness.page.addStyleTag({ content: ":root.dark{--dsw-alias-label-primary:#ededf0;--dsw-alias-bg-layer-1:#252629;--dsw-alias-bg-layer-2:#36393f;}" });
+      await harness.page.evaluate(() => document.documentElement.classList.add("dark"));
+      await harness.page.waitForFunction(() => /237,\s*237,\s*240/.test(
+        window.__knTest.deepAll(".kn-mermaid svg")[0]?.querySelector("style")?.textContent ?? ""
+      ), null, { timeout: 6000 });
+      assert.equal(await harness.page.locator(".kn-editor-dirty").count(), 0);
+      assert.equal(await harness.page.locator(".kn-mermaid svg").count(), 1);
       assert.deepEqual(harness.pageErrors, []);
     } finally {
       await harness.close();

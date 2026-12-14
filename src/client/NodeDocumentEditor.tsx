@@ -1231,24 +1231,15 @@ export function NodeDocumentEditor(props: {
         </div>
       ) : null}
 
-      {/*
-         * **"正在准备编辑器"只在编辑器真的挂载之后才显示** ✗
-         * （`design/plugin-note-editor-loading-optimization.md` 加载体验修正 ✓）：
-         * `richStatus` 初始就是未就绪 ✓，而**正文还在读**的时候富编辑器根本还没挂载 ✓ ——
-         * 原来那种写法会同时显示"正在读取笔记"和"正在准备编辑器" ✗，
-         * 让人以为两段在并行（其实是一前一后 ✓）。
-         * 现在：读取阶段只有"正在读取笔记"✓；`phase === "ready"`（正文到手、组件已挂载 ✓）
-         * 之后才轮到"正在准备编辑器"✓。
-         */}
-      {state.phase === "ready" && tab === "rich" && !richStatus.ready && !richStatus.failed ? (
-        <div className="kn-editor-dim">{t("richLoading")}</div>
-      ) : null}
-
       <div className="kn-editor-content">
       <div className="kn-editor-body">
+        {/* 先读取，再挂载。准备提示浮在空白正文里，完成时不改变正文和侧栏的高度。 */}
+        {state.phase === "ready" && tab === "rich" && !richStatus.ready && !richStatus.failed ? (
+          <div className="kn-editor-dim kn-document-loading" role="status">{t("richLoading")}</div>
+        ) : null}
         {/* 载入中：只有在**还没有任何内容**时才占满（有草稿就必须露出来 ✓ —— 复查 P1-3 ✓） */}
         {state.phase === "loading" && state.draft === "" && state.base === "" ? (
-          <div className="kn-editor-dim">{t("loadingDocument")}</div>
+          <div className="kn-editor-dim kn-document-loading" role="status">{t("loadingDocument")}</div>
         ) : (
           <>
             {state.phase === "loadError" ? (

@@ -566,6 +566,27 @@ export function createMermaidRenderer(options: MermaidRendererOptions): MermaidR
   };
   options.root.addEventListener("focusout", onFocusOut, true);
 
+  // Watch once per note, only after it has actually rendered a diagram. Host
+  // class changes can be unrelated to the theme, so compare resolved colors.
+  let themeObserver: MutationObserver | undefined;
+  let lastPalette = "";
+  const watchTheme = (theme: ReturnType<typeof readTheme>): void => {
+    lastPalette = renderCacheKey(theme, "");
+    if (themeObserver || typeof MutationObserver === "undefined") return;
+    themeObserver = new MutationObserver(() => {
+      if (disposed || !options.root.isConnected) return;
+      const palette = renderCacheKey(readTheme(options.root), "");
+      if (lastPalette === palette) return;
+      lastPalette = palette;
+      for (const host of options.root.querySelectorAll(".milkdown-code-block .cm-editor")) {
+        host.dispatchEvent(new Event("kn-mermaid-theme"));
+      }
+    });
+    themeObserver.observe(options.root.ownerDocument.documentElement, {
+      attributes: true, attributeFilter: ["class", "data-theme", "style"],
+    });
+  };
+
   /**
    * 真正渲染一次 ✓（调用方保证串行 ✓）。
    * @param content - 源码 ✓。
@@ -577,6 +598,7 @@ export function createMermaidRenderer(options: MermaidRendererOptions): MermaidR
      * 都不需要 ✓ —— 只读一次主题（6 个 token 探针 + canvas 采样 ✓）。
      */
     const theme = readTheme(options.root);
+    watchTheme(theme);
     /* `%%{init}%%` 里的 themeCSS / htmlLabels 收窄（外部资源 / foreignObject ✓，见 mermaid-block 注释 ✓） */
     const prepared = sanitizeMermaidSource(content);
     const key = renderCacheKey(theme, prepared);
@@ -732,6 +754,7 @@ export function createMermaidRenderer(options: MermaidRendererOptions): MermaidR
 
   const dispose = (): void => {
     disposed = true;
+    themeObserver?.disconnect();
     live = null;
     pendingDeliveries = [];
     for (const timer of timers) clearTimeout(timer);
