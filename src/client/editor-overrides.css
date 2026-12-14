@@ -1381,3 +1381,341 @@
 .kn-root .kn-editor-rich .milkdown .milkdown-code-block .cm-editor:not(.cm-focused) .cm-selectionBackground {
   background-color: transparent;
 }
+
+/* ------------------- ⑮ 文档手感：块手柄归位、响应式工具栏、任务复选框与细节动效 ------------------- */
+
+/*
+ * **块手柄必须待在编辑卡片左边的留白里** ✓。
+ *
+ * Crepe 默认给正文留 16px 偏移、宽 66px 的双按钮手柄；但笔记编辑器的阅读栏没有
+ * 120px 的侧边留白，算出来的位置会落到卡片左侧外部，被 `.kn-editor { overflow:hidden }`
+ * 整块裁掉（实测 rect.x = -38）⇒ 用户看不到悬浮的「＋」与拖拽排序入口 ✗。
+ *
+ * 这里和 `MarkdownRichEditor.tsx` 的 `blockHandle.getOffset: () => 0` 配合：
+ * 左内边距提供刚好容纳手柄的装订线（gutter），手柄紧贴正文左缘但不压字。
+ * 窄面板用 24px 的紧凑手柄，宽面板换成 28px（图标 16/18px 同步），两档宽度都刚好放下。
+ */
+.kn-root .kn-editor-rich {
+  padding-left: 56px;
+  padding-right: 24px;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-block-handle {
+  box-sizing: border-box;
+  gap: 0;
+  padding: 2px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-overlay);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 4px 12px rgb(0 0 0 / 10%);
+  user-select: none;
+  opacity: 0;
+  transform: translateX(-3px);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-block-handle[data-show="true"] {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 4px;
+  border-radius: 6px;
+  color: var(--dsw-alias-label-secondary);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item svg {
+  width: 16px;
+  height: 16px;
+  color: currentColor;
+  fill: currentColor;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item:first-child {
+  cursor: pointer;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item:nth-child(2) {
+  cursor: grab;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item:nth-child(2):active {
+  cursor: grabbing;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+@container (min-width: 600px) {
+  .kn-root .kn-editor-rich {
+    padding-left: 64px;
+    padding-right: 40px;
+  }
+
+  .kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item {
+    width: 28px;
+    height: 28px;
+  }
+
+  .kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item svg {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+/*
+ * 段落避免末尾只剩一两个字的"孤字行"（Chromium 支持 text-wrap: pretty）；
+ * 标题用 balance 让多行标题的重量分布更均匀。不支持该属性的旧内核会自动忽略，不影响排版。
+ */
+.kn-root .kn-editor-rich .milkdown .ProseMirror :where(p, li, blockquote p) {
+  text-wrap: pretty;
+}
+
+.kn-root .kn-editor-rich .milkdown .ProseMirror :where(h1, h2, h3, h4, h5, h6) {
+  text-wrap: balance;
+}
+
+/*
+ * **划词工具栏要完整看得见、动作也要读得懂** ✓。
+ *
+ * 旧体验：① 9 个 46px 格子排成 482px，在 410/430 侧栏里右侧按钮被卡片裁掉；
+ * ② 「记为疑问」「添加前置节点」和普通格式按钮长得一样，混在图标堆里很难猜。
+ *
+ * - 任意宽度：工具条限制在容器内，按钮 / 分隔条间隙收紧、hover/active 有轻反馈；
+ * - 最后两个文档动作使用品牌浅底区分于纯格式图标（title / aria-label 仍有完整本地化说明）；
+ * - <700px：收紧到紧凑图标，仍保留全部 9 个动作；
+ * - 极端窄宽仍可横向滚动，不会丢按钮。
+ */
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar {
+  max-width: calc(100cqw - 16px);
+  border-radius: 12px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 6%), 0 14px 32px rgb(0 0 0 / 16%);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar .divider {
+  flex: none;
+  height: 20px;
+  margin: 12px 4px;
+  background: var(--dsw-alias-border-l1);
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar .toolbar-item {
+  color: var(--dsw-alias-label-secondary);
+  transition: background-color 120ms ease, color 120ms ease, transform 100ms ease;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar .toolbar-item:hover,
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar .toolbar-item:focus-visible {
+  color: var(--dsw-alias-label-primary);
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="record-question"],
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="add-prerequisite"] {
+  border-radius: 6px;
+  color: var(--accent-text);
+  background: var(--accent-faint);
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="record-question"] svg,
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="add-prerequisite"] svg {
+  color: var(--accent-text);
+  fill: var(--accent-text);
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="record-question"]:hover,
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="add-prerequisite"]:hover,
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="record-question"]:focus-visible,
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="add-prerequisite"]:focus-visible {
+  background: var(--accent-soft);
+}
+
+@container (max-width: 699px) {
+  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar .toolbar-item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 30px;
+    height: 30px;
+    margin: 5px 2px;
+    padding: 4px;
+  }
+
+  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar .toolbar-item svg {
+    width: 20px;
+    height: 20px;
+  }
+
+  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar .divider {
+    height: 18px;
+    margin: 12px 3px;
+  }
+
+}
+
+@container (max-width: 360px) {
+  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar .toolbar-item {
+    width: 26px;
+    height: 26px;
+    margin: 4px 1px;
+    padding: 3px;
+  }
+
+  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar .toolbar-item svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar .divider {
+    height: 16px;
+    margin: 11px 2px;
+  }
+}
+
+/*
+ * **任务列表勾选框换成圆角墨色小方框** ✓：
+ * Crepe 用两个 24px 的 SVG 图标画勾选框（未勾/已勾），在阅读栏里显得又硬又重。
+ * 这里保留原 DOM 与点击区域（Crepe 的 label-wrapper 仍负责切换），把图标层重绘成
+ * 18px 圆角框：未勾是细边描边，已勾是品牌色底 + 轻勾，hover/active 有克制反馈。
+ * 只命中任务项的 `.checked` / `.unchecked`，有序 / 无序列表的编号和圆点保持原样。
+ */
+.kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  border-radius: 6px;
+  transition: background-color 120ms ease;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper:has(.label:is(.checked, .unchecked)):hover {
+  background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent));
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper .label:is(.checked, .unchecked) {
+  position: relative;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1.5px solid color-mix(in srgb, var(--dsw-alias-label-secondary) 52%, transparent);
+  border-radius: 5px;
+  background: transparent;
+  color: transparent;
+  line-height: 1;
+  transition: background-color 140ms ease, border-color 140ms ease, transform 120ms ease;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper .label:is(.checked, .unchecked) svg {
+  display: none;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper .label:is(.checked, .unchecked)::after {
+  content: "";
+  width: 8px;
+  height: 4px;
+  margin-top: -1px;
+  border-left: 1.8px solid var(--dsw-alias-bg-layer-1);
+  border-bottom: 1.8px solid var(--dsw-alias-bg-layer-1);
+  opacity: 0;
+  transform: rotate(-45deg) scale(0.4);
+  transition: transform 150ms cubic-bezier(0.2, 0.75, 0.25, 1), opacity 100ms ease;
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper:hover .label.unchecked {
+  border-color: var(--dsw-alias-brand-primary);
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 7%, transparent);
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper .label.checked {
+  border-color: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-brand-primary);
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper .label.checked::after {
+  opacity: 1;
+  transform: rotate(-45deg) scale(1);
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper:hover .label.checked {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 88%, var(--dsw-alias-label-primary));
+}
+
+.kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper:active .label:is(.checked, .unchecked) {
+  transform: scale(0.92);
+}
+
+/*
+ * 文档表面：居中卡片改为四周均匀的柔和投影（旧规则只剩 -8px 左侧阴影，右侧几乎没有层次）。
+ * 卡片边框稍微收淡，暗色下不会出现一圈抢眼的亮灰线。
+ */
+.kn-root .kn-editor {
+  border-color: color-mix(in srgb, var(--dsw-alias-border-l2) 82%, transparent);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 4%), 0 20px 56px rgb(0 0 0 / 16%);
+}
+
+/* 文本选区用品牌色轻染：比系统默认亮蓝更贴合整套主题，也不盖过文字本身。 */
+.kn-root .kn-editor-rich .milkdown .ProseMirror::selection,
+.kn-root .kn-editor-rich .milkdown .ProseMirror ::selection,
+.kn-root .kn-editor-text::selection {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 24%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .kn-root .kn-editor {
+    animation: kn-editor-surface-in 190ms var(--kn-ease);
+  }
+
+  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar {
+    animation: kn-editor-toolbar-in 130ms var(--kn-ease);
+  }
+
+  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar .toolbar-item:active,
+  .kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item:active {
+    transform: scale(0.94);
+  }
+
+  @keyframes kn-editor-surface-in {
+    from {
+      opacity: 0;
+      translate: 0 5px;
+    }
+  }
+
+  @keyframes kn-editor-toolbar-in {
+    from {
+      opacity: 0;
+      translate: 0 3px;
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kn-root .kn-editor,
+  .kn-root .kn-editor *,
+  .kn-root .kn-editor *::before,
+  .kn-root .kn-editor *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}

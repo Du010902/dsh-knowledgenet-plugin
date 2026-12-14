@@ -20,6 +20,8 @@ import {
   mergeSelection,
   openPlans,
   pendingPlans,
+  samePlanList,
+  sameSelection,
   selectionLabel,
   undoablePlans,
 } from "../src/client/plan-view.ts";
@@ -95,6 +97,17 @@ describe("刷新不丢勾选（用户报的「点了选不上」就是这条）"
     assert.deepEqual(mixed.p1, userPicked);
     assert.equal(mixed.p2.length, 3, "新提案套默认");
   });
+
+  it("内容相同的轮询结果复用原引用，内容变化才更新", () => {
+    const first = plan({ id: "p1" });
+    const same = JSON.parse(JSON.stringify(first));
+    assert.equal(samePlanList([first], [same]), true);
+    assert.equal(samePlanList([first], [plan({ id: "p2" })]), false);
+    const picked = mergeSelection({}, [first]);
+    assert.equal(sameSelection(picked, { p1: [...picked.p1] }), true);
+    assert.equal(sameSelection(picked, { p1: picked.p1.slice(1) }), false);
+    assert.equal(sameSelection(picked, { p2: picked.p1 }), false);
+  });
 });
 
 describe("按钮文案与结果说明", () => {
@@ -129,8 +142,14 @@ describe("提案弹窗：只摆没被关掉过的提案", () => {
 describe("提案弹窗的接线（源码契约）", () => {
   it("**及时刷新**：自己按秒轮询 list-plans（agent 提交提案不会改图的 revision ✗）", async () => {
     assert.match(reviewSource, /const PLAN_POLL_MS = \d+/, "要有一个明确的轮询间隔 ✓");
-    assert.match(reviewSource, /setInterval\(\(\) => setPollTick/, "轮询要真的触发重拉 ✓");
-    assert.match(reviewSource, /\[reload, props\.reloadToken, pollTick\]/, "重拉的依赖里要有轮询滴答 ✓");
+    assert.match(reviewSource, /setInterval\(\(\) => \{[\s\S]{0,120}void reload\(\)/, "轮询要直接重拉并且不触发无谓渲染 ✓");
+    assert.match(reviewSource, /if \(document\.hidden\) return;[\s\S]{0,120}void reload\(\)/, "页面隐藏时跳过轮询 ✓");
+    assert.match(reviewSource, /addEventListener\("visibilitychange", onVisible\)/, "回到前台立刻补拉一次 ✓");
+    assert.match(reviewSource, /if \(!samePlanList\(plansRef\.current, list\)\)/, "内容没变时不 setState，避免弹窗重渲染 ✓");
+    assert.match(reviewSource, /if \(!sameSelection\(selectedRef\.current, nextSelected\)\)/, "勾选表没变时不 setState ✓");
+    assert.match(reviewSource, /if \(seq !== reloadSeq\.current\) return;/, "迟到的旧轮询响应不能覆盖新列表 ✓");
+    assert.ok(!/pollTick/.test(reviewSource), "轮询不应通过 setState 计时器驱动整个弹窗重渲染 ✓");
+    assert.match(reviewSource, /\[reload, props\.reloadToken\]/, "刷新依赖只保留 reload 与数据版本 ✓");
   });
 
   it("**弹窗悬浮在聊天上**：portal 到 body，且样式自己注入 head（面板的是 shadow 样式 ✗）", async () => {

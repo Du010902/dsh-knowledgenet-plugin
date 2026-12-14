@@ -2060,6 +2060,15 @@ export function MarkdownRichEditor(props: {
         },
         [CrepeFeature.BlockEdit]: {
           /*
+           * **块手柄收进编辑卡片左侧留白** ✓（不要浮在卡片外）：
+           * Crepe 默认把手柄放在正文左侧再留 16px 距离；在笔记阅读栏里正文本来就窄，
+           * 算出来的手柄位置会落到卡片外，被 overflow:hidden 裁掉 ⇒ 既看不见也点不到。
+           * offset 归零后，手柄紧贴正文左缘；左侧留白由 editor-overrides.css 的 gutter 规则提供。
+           */
+          blockHandle: {
+            getOffset: () => 0,
+          },
+          /*
            * **块菜单条目来源** ✓（`design/editor-block-menu-redesign.md` ✓）。
            *
            * `buildMenu` 是 Crepe 的官方扩展点 ✓；这里只把 builder 快照留下来 ✓ ——

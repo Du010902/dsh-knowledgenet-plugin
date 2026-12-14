@@ -67,6 +67,16 @@ test("a missing workspace library stops all note, plan and graph actions before 
   assert.deepEqual(await readdir(workspace), []);
 });
 
+test("listing proposals checks the manifest without rescanning the whole library", async () => {
+  const { root } = await makeV3Fixture({ nodes: ["A", "B"], edges: [["A", "B"]] });
+  await __internal.loadLibrary(root);
+  const before = __internal.runtimeStatus().scans.length;
+  const result = await post(root, "list-plans", {});
+  assert.equal(result.ok, true);
+  assert.equal(__internal.runtimeStatus().scans.length, before,
+    "2 秒一次的提案轮询不能触发整库扫描");
+});
+
 for (const duplicate of [false, true]) {
   test(`first save preserves incoming and outgoing edges for an imported ${duplicate ? "duplicate ID" : "plain note"}`, async () => {
     const { root, nodes } = await makeV3Fixture({ nodes: ["Alpha", "Beta"] });

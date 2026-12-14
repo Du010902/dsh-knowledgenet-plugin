@@ -146,7 +146,7 @@ describe("按钮样式与注册形状", () => {
     const css = confirmDialogCss();
     assert.match(css, /\.kn-modal-backdrop \{/);
     assert.match(css, /position: fixed; inset: 0;/, "必须脱离侧栏布局");
-    assert.match(css, /z-index: 9999/);
+    assert.match(css, /z-index: 10001/, "与共享 modal-style 的层级一致");
     assert.match(css, /\.kn-modal \{/);
     assert.match(css, /border-radius: 14px/);
     assert.match(css, /\.kn-modal-actions/);

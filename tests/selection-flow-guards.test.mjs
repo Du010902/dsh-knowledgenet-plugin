@@ -351,6 +351,16 @@ describe("划词添加前置：三条回归的守门", () => {
     assert.ok(code.includes("path.includes(host)"), "判定要用 composedPath（Shadow DOM 里 target 会被重定向 ✓）");
   });
 
+  it("作用域核对只在浮条/多选弹窗打开时计时，隐藏页面不空转", () => {
+    assert.ok(code.includes("const scopeWatchActive = bar !== null || multiOpen;"),
+      "有浮条或多选弹窗时才需要盯着作用域");
+    assert.ok(code.includes("if (!scopeWatchActive) return undefined;"), "空闲时不要排定时器");
+    assert.ok(code.includes("const timer = window.setInterval(check, 200);"), "活动期仍按 200ms 核对");
+    assert.ok(code.includes("if (!document.hidden) scopeCheckRef.current();"), "页面隐藏时跳过 DOM 核对");
+    assert.ok(code.includes('document.addEventListener("visibilitychange", onVisible)'), "回到前台立刻补查一次");
+    assert.equal(/const scopeTimer = window\.setInterval/.test(code), false, "不许再保留常驻 200ms 定时器");
+  });
+
   it("注入的样式表必须跟着这一版走（热更新不能留下上一版的 <style>）", () => {
     /*
      * 实测 ✗：插件重新安装后页面没有整体刷新，上一版留在 head 里的 `<style id="knowledgenet-selection-style">`

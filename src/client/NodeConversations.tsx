@@ -75,10 +75,27 @@ export function NodeConversations(props: { nodeId: string; title?: string; targe
     document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", escape, true);
     return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", escape, true); };
   }, [open]);
-  /** 一直盯着侧栏的「筛选会话」与归档集合（一次 localStorage 读 + 一次快照读，很便宜 ✓） */
+  /**
+   * 一直盯着侧栏的「筛选会话」（值只落在 localStorage，宿主没有可订阅事件 ✓）。
+   * 归档集合本身已由 `nodeConversations.subscribe` 推送，这里只需轮询筛选值；
+   * 值没变时不 setState（否则弹层关着也会每 500ms 重渲染一次），页面隐藏时跳过读取。
+   */
   useEffect(() => {
-    const timer = setInterval(() => setFilterRevision(value => value + 1), FILTER_POLL_MS);
-    return () => clearInterval(timer);
+    let last = nodeConversations.archivedFilter();
+    const check = () => {
+      if (document.hidden) return;
+      const next = nodeConversations.archivedFilter();
+      if (next === last) return;
+      last = next;
+      setFilterRevision(value => value + 1);
+    };
+    const timer = setInterval(check, FILTER_POLL_MS);
+    const onVisible = () => { if (!document.hidden) check(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
   const create = async (mode?: NodePractice["mode"]) => {
     if (pending.current !== null) return;

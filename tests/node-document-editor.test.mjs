@@ -1116,7 +1116,8 @@ describe("与设计稿对应的部件与入口", () => {
     assert.ok(panelSource.includes("busy={editorSaving}"), "弹窗要有「保存中」的冻结态 ✓");
     assert.ok(panelSource.includes("confirmDisabled={!editorSaveable}"), "不可保存时只禁用确认 ✓");
     assert.ok(confirmSource.includes("disabled={busy}"), "弹窗按钮要真的禁用 ✓");
-    assert.ok(confirmSource.includes("onClick={busy ? undefined : onCancel}"), "保存中点背景也不许关（那是「放弃」语义 ✗）✓");
+    assert.ok(confirmSource.includes("if (!busy && fromBackdrop) onCancel();"),
+      "保存中点背景也不许关，并且只认从背景起手的点击（拖选滑出不误触）✓");
   });
 
   it("**复查小项**：复制草稿有成功/失败反馈；保存错误显示**具体**原因 ✓", () => {
@@ -1204,7 +1205,8 @@ describe("与设计稿对应的部件与入口", () => {
       confirmSource.includes("disabled={busy} onClick={onCancel}"),
       "「继续编辑」只在写盘时禁用 ✓（存不了不该困住用户 ✗）",
     );
-    assert.ok(confirmSource.includes("onClick={busy ? undefined : onCancel}"), "点背景只在写盘时失效 ✓");
+    assert.ok(confirmSource.includes("if (!busy && fromBackdrop) onCancel();"),
+      "点背景只在写盘时失效，且拖选滑出不算点击背景 ✓");
     assert.ok(stateSource.includes('t("leaveSaveBlocked")'), "确认按钮文案要解释当前不可保存 ✓");
   });
 

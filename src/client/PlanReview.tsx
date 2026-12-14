@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
 import { ensurePlanDialogStyle } from "./plan-dialog-css.ts";
+import { deepActiveElement, focusableElements, restorePreviousFocus, trapTabKey } from "./modal-focus.ts";
 import {
   forgetDismissedPlan,
   markPlanDismissed,
@@ -28,6 +29,8 @@ import {
   formatPlanTime,
   mergeSelection,
   openPlans,
+  samePlanList,
+  sameSelection,
   selectionLabel,
   undoablePlans,
   type ApplyOutcome,
@@ -149,10 +152,22 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
    * （宿主还没更新时先本地记住，下次拉列表时补删 ✓）。
    */
   const [dismissed, setDismissed] = useState<string[]>(() => [...dismissedPlans.keys()]);
-  /** 轮询计数：让 effect 重新拉一次 list-plans ✓ */
-  const [pollTick, setPollTick] = useState(0);
   /** 回执/撤销窗口的滴答：让"到点自己消失"能真的重渲染一次 ✓ */
   const [receiptTick, setReceiptTick] = useState(0);
+  /** 弹窗节点与关闭后要归还焦点的触发控件（触发控件也可能在 Shadow DOM 里）。 */
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const returnFocusRef = useRef<HTMLElement | null>(null);
+  /** 只接受"按下与松开都在背景上"的点击，避免从提案正文里拖选文字时误丢弃。 */
+  const backdropPressed = useRef(false);
+  /** 只让最新一次 list-plans 的响应落地：轮询与手动刷新可能并发。 */
+  const reloadSeq = useRef(0);
+  /**
+   * 当前列表/勾选的镜像。轮询逻辑先用它比较再决定要不要 setState：
+   * React 的“相同值跳过渲染”仍可能为函数式更新排一次检查，而镜像比较能让
+   * 完全没变化的 2 秒轮询一次 commit 都不触发。
+   */
+  const plansRef = useRef<PlanSummary[]>([]);
+  const selectedRef = useRef<Record<string, string[]>>({});
 
   const copy = {
     pendingTitle: props.copy?.pendingTitle ?? LITERAL.planPendingTitle,
@@ -232,10 +247,16 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
 
   const reload = useCallback(async (): Promise<void> => {
     if (props.root === undefined || props.root.trim() === "") return;
+    const seq = ++reloadSeq.current;
     try {
       const body = (await post({ kind: "list-plans", root: props.root })) as PlanListResponse;
+      /* 轮询与手动刷新/落地后的刷新可能并发：迟到的旧响应不能覆盖新列表。 */
+      if (seq !== reloadSeq.current) return;
       const list = body.ok === true ? (body.plans ?? []) : [];
-      setPlans(list);
+      if (!samePlanList(plansRef.current, list)) {
+        plansRef.current = list;
+        setPlans(list);
+      }
       /*
        * 默认勾选：**只给"第一次见到"的提案**套默认（前 N 条）。
        *
@@ -243,18 +264,26 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
        * （reloadToken 变）⇒ 用户勾了第 11 条，下一拍又被抹掉，表现就是"点了选不上"（实测反馈）。
        * 用户已经做过的选择，刷新不该丢。
        */
-      setSelected((prev) => mergeSelection(prev, list));
+      const nextSelected = mergeSelection(selectedRef.current, list);
+      if (!sameSelection(selectedRef.current, nextSelected)) {
+        selectedRef.current = nextSelected;
+        setSelected(nextSelected);
+      }
       report("plan-list", { count: list.length });
       /* 顺手补删：之前取消过、但当时宿主还删不掉的提案（宿主半更新后这里就清干净了 ✓） */
       void retryDiscarded(list);
     } catch {
-      setPlans([]);
+      /*
+       * 后台轮询偶发失败（网络抖动/超时）时保留上一份已知提案：
+       * 直接清空会让正在审阅的弹窗消失、下一拍又弹回来，焦点也随之丢失。
+       * 宿主明确回答 ok:false 时仍按上面的空列表处理。
+       */
     }
   }, [post, props.root, retryDiscarded]);
 
   useEffect(() => {
     void reload();
-  }, [reload, props.reloadToken, pollTick]);
+  }, [reload, props.reloadToken]);
 
   /**
    * **及时刷新**（用户实测问题）：agent 提交提案只写计划文件，图的 revision 不变 ⇒
@@ -262,9 +291,24 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
    */
   useEffect(() => {
     if (props.root === undefined || props.root.trim() === "") return;
-    const timer = setInterval(() => setPollTick((value) => value + 1), PLAN_POLL_MS);
-    return () => clearInterval(timer);
-  }, [props.root]);
+    /*
+     * 页面不可见时停止轮询；回到前台立刻补拉一次。
+     * 直接调用 reload 而不是 setState 驱动：返回内容没变时 reload 不会更新任何状态，
+     * 因此空轮询不会让 PlanReview 重渲染，更不会刷新弹窗里的复选框列表。
+     */
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      void reload();
+    }, PLAN_POLL_MS);
+    const onVisible = (): void => {
+      if (!document.hidden) void reload();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [props.root, reload]);
 
   /**
    * 短暂回执的滴答：让「到点自己消失」真的重渲染一次 ✓。
@@ -279,6 +323,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
 
   const pending = openPlans(plans, dismissed);
   const pendingIds = pending.map((plan) => plan.id).join(",");
+  const dialogOpen = dialog && pending.length > 0 && typeof document !== "undefined";
 
   /**
    * 有待审提案 ⇒ 自动把弹窗摊开（用户要求：及时看见 ✓）。
@@ -293,6 +338,27 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
     report("plan-dialog-open", { count: pending.length });
   }, [pendingIds]);
 
+  /*
+   * 弹窗焦点生命周期：
+   * - 打开时记住触发控件（可能在 Shadow DOM 里），把初始焦点放到第一条提案的复选框，
+   *   而不是"丢弃提案"这类危险按钮；
+   * - 关闭（点击、应用、Esc、背景）时只在焦点仍留在弹窗里时归还给触发控件，
+   *   不抢走后续导航（例如应用后面板自己选中的新节点）。
+   */
+  useEffect(() => {
+    if (!dialogOpen) return undefined;
+    const doc = document;
+    const dialogNode = dialogRef.current;
+    if (dialogNode === null) return undefined;
+    returnFocusRef.current = deepActiveElement(doc);
+    if (!dialogNode.contains(deepActiveElement(doc))) {
+      const firstCheckbox = dialogNode.querySelector<HTMLInputElement>('input[type="checkbox"]:not(:disabled)');
+      const target = firstCheckbox ?? focusableElements(dialogNode)[0] ?? dialogNode;
+      target.focus({ preventScroll: true });
+    }
+    return () => { restorePreviousFocus(returnFocusRef.current, dialogNode); };
+  }, [dialogOpen]);
+
   /**
    * **取消这提案 = 丢弃**（用户要求：不要"稍后再说" ✓）：
    * 弹窗立即消失、界面上立刻不再有它 ✓，并请宿主把计划文件删掉 ✓；
@@ -304,9 +370,12 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
     const targets = pending.map((plan) => plan.id);
     setDialog(false);
     if (targets.length === 0) return;
+    reloadSeq.current += 1;
     for (const id of targets) dismissedPlans.set(id, props.root ?? "");
     setDismissed([...dismissedPlans.keys()]);
-    setPlans((prev) => prev.filter((plan) => !targets.includes(plan.id)));
+    const nextPlans = plansRef.current.filter((plan) => !targets.includes(plan.id));
+    plansRef.current = nextPlans;
+    setPlans(nextPlans);
     report("plan-discard", { count: targets.length });
     void (async () => {
       for (const id of targets) {
@@ -320,18 +389,27 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
     })();
   }, [pending, props.root, discardOnHost, report, busy]);
 
-  /** Esc = 取消这提案（与按钮同一语义 ✓；Enter 故意不绑：建节点必须是一次**明确的点击** ✗） */
+  /**
+   * Esc = 取消这提案（与按钮同一语义 ✓；Enter 故意不绑：建节点必须是一次**明确的点击** ✗）。
+   * Tab / Shift+Tab 圈在弹窗内，背景页面不能隔着模态层获得焦点。
+   */
   useEffect(() => {
-    if (!dialog) return;
+    if (!dialogOpen) return;
     const onKey = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape" || event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (event.key === "Tab") {
+        const dialogNode = dialogRef.current;
+        if (dialogNode !== null && trapTabKey(event, dialogNode)) event.stopPropagation();
+        return;
+      }
+      if (event.key !== "Escape") return;
       event.preventDefault();
       event.stopImmediatePropagation();
       discard();
     };
     document.addEventListener("keydown", onKey, true);
     return () => { document.removeEventListener("keydown", onKey, true); };
-  }, [dialog, discard]);
+  }, [dialogOpen, discard]);
 
   const apply = async (plan: PlanSummary): Promise<void> => {
     if (busy !== null) return;
@@ -389,13 +467,13 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
   if (props.root === undefined || props.root.trim() === "") return null;
 
   const toggle = (plan: PlanSummary, itemId: string): void => {
-    setSelected((prev) => {
-      const current = prev[plan.id] ?? [];
-      const next = current.includes(itemId) ? current.filter((id) => id !== itemId) : [...current, itemId];
-      // 记一条：万一"点了没反应"，读 kn_status 就知道是点击没进来还是状态被别处覆盖了
-      report("plan-toggle", { picked: next.length, total: plan.items.length });
-      return { ...prev, [plan.id]: next };
-    });
+    const current = selectedRef.current[plan.id] ?? [];
+    const next = current.includes(itemId) ? current.filter((id) => id !== itemId) : [...current, itemId];
+    const selectedNow = { ...selectedRef.current, [plan.id]: next };
+    selectedRef.current = selectedNow;
+    setSelected(selectedNow);
+    // 记一条：万一"点了没反应"，读 kn_status 就知道是点击没进来还是状态被别处覆盖了
+    report("plan-toggle", { picked: next.length, total: plan.items.length });
   };
 
   /*
@@ -454,11 +532,32 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
     </section>
     : null;
 
-  const dialogNode = dialog && pending.length > 0 && typeof document !== "undefined"
+  const dialogNode = dialogOpen
     ? createPortal(
-      /* 点背景 / × / Esc 都等于「取消这提案」（丢弃 ✓）——弹窗只有这两个出口 ✓ */
-      <div className="kn-pdialog-backdrop" role="presentation" onClick={discard}>
-        <div className="kn-pdialog" role="dialog" aria-modal="true" aria-label={copy.pendingTitle} onClick={(event) => { event.stopPropagation(); }}>
+      /*
+       * 点背景 / × / Esc 都等于「取消这提案」（丢弃 ✓）——弹窗只有这两个出口 ✓。
+       * 背景点击同样要求按下与松开都在背景上：从提案摘要里开始拖选文字、松手滑到
+       * 遮罩上时，不能把一次选择操作误判为丢弃提案。
+       */
+      <div
+        className="kn-pdialog-backdrop"
+        role="presentation"
+        onPointerDown={(event) => { backdropPressed.current = event.target === event.currentTarget; }}
+        onClick={(event) => {
+          const fromBackdrop = backdropPressed.current && event.target === event.currentTarget;
+          backdropPressed.current = false;
+          if (fromBackdrop) discard();
+        }}
+      >
+        <div
+          className="kn-pdialog"
+          ref={dialogRef}
+          tabIndex={-1}
+          role="dialog"
+          aria-modal="true"
+          aria-label={copy.pendingTitle}
+          onClick={(event) => { event.stopPropagation(); }}
+        >
           <div className="kn-pdialog-head">
             <span className="kn-pdialog-title">{copy.pendingTitle}</span>
             <button type="button" className="kn-pdialog-close" aria-label={copy.close} title={copy.close} disabled={busy !== null} onClick={discard}>×</button>
@@ -478,7 +577,7 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
                     {plan.items.map((item) => (
                       <label className="kn-pdialog-item" key={item.id}>
                         <input type="checkbox" disabled={busy !== null} checked={picked.includes(item.id)} onChange={() => { toggle(plan, item.id); }} />
-                        <span className="kn-pdialog-item-title">{item.title}</span>
+                        <span className="kn-pdialog-item-title" title={item.title}>{item.title}</span>
                         <span className={`kn-pdialog-tag${item.reuse ? " is-reuse" : ""}`}>
                           {item.reuse ? copy.tagReuse : copy.tagCreate}
                         </span>

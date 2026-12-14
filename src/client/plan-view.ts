@@ -117,6 +117,32 @@ export function mergeSelection(
 }
 
 /**
+ * 两次轮询拿到的提案是否完全一致。
+ *
+ * 2 秒轮询大多数时候没有变化；若每次都换一个新数组，弹窗里的复选框列表
+ * 会无意义地重渲染。完全一致时保留原引用，让 React 跳过这棵子树。
+ */
+export function samePlanList(prev: readonly PlanSummary[], next: readonly PlanSummary[]): boolean {
+  if (prev === next) return true;
+  if (prev.length !== next.length) return false;
+  return prev.every((plan, index) => JSON.stringify(plan) === JSON.stringify(next[index]));
+}
+
+/** 勾选表与上次是否一致（键顺序也参与比较，保持合并结果的显示顺序稳定）。 */
+export function sameSelection(
+  prev: Readonly<Record<string, readonly string[]>>,
+  next: Readonly<Record<string, readonly string[]>>,
+): boolean {
+  if (prev === next) return true;
+  const prevKeys = Object.keys(prev);
+  const nextKeys = Object.keys(next);
+  return prevKeys.length === nextKeys.length
+    && prevKeys.every((key, index) => key === nextKeys[index]
+      && prev[key]?.length === next[key]?.length
+      && (prev[key] ?? []).every((value, itemIndex) => value === next[key]?.[itemIndex]));
+}
+
+/**
  * 勾选情况的说明文字（给按钮用）。
  * @param selected - 已勾选数量。
  * @param total - 总条数。

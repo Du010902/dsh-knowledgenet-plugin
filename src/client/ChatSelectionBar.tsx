@@ -630,6 +630,8 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
   const suppressBarRef = useRef(false);
   /** 浮条弹出时所在的「会话|工作区」：一变就收起（见下面的轮询）✓ */
   const barScopeRef = useRef("");
+  /** 作用域核对函数：只在浮条或多选弹窗打开时才由定时器调用（空闲时不排定时器）。 */
+  const scopeCheckRef = useRef<() => void>(() => {});
   /** 正在拖动弹窗：拖动产生的 mouseup 不能当成"划词" ✗ */
   const draggingRef = useRef(false);
   /**
@@ -1458,9 +1460,9 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
      *
      * 实测反馈 ✗：在当前仓库划词弹出浮条后，**点另一个仓库里的会话**，浮条还赖着不走 ✓。
      * 与其枚举所有切换方式（点侧栏 / 键盘 / 程序化切换，还得考虑阴影 DOM ✗），
-     * 不如**直接核对作用域**：每 400ms 比一次，作用域变了就收起 ✓ —— 覆盖所有切换方式 ✓。
+     * 不如**直接核对作用域**：每 200ms 比一次，作用域变了就收起 ✓ —— 覆盖所有切换方式 ✓。
      */
-    const scopeTimer = window.setInterval(() => {
+    const checkScope = (): void => {
       if (batchRef.current) isCurrentBatch(batchRef.current);
       if (barScopeRef.current === "") return;
       const scope = `${domSessionId() ?? ""}|${domWorkspacePath()}`;
@@ -1478,10 +1480,11 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
          */
         try { window.getSelection()?.removeAllRanges(); } catch { /* 忽略 */ }
       }
-    }, 200);
+    };
+    scopeCheckRef.current = checkScope;
     report("mounted", { ua: typeof navigator === "undefined" ? "" : String(navigator.platform ?? "").slice(0, 12) });
     return () => {
-      window.clearInterval(scopeTimer);
+      if (scopeCheckRef.current === checkScope) scopeCheckRef.current = () => {};
       /* **必须成对移除** ✗：漏掉 selectionchange 会让每次卸载都泄漏一个 document 级监听 ✓ */
       document.removeEventListener("selectionchange", onSelectionChange);
       document.removeEventListener("keydown", onKeyDown);
@@ -1490,6 +1493,25 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
       document.removeEventListener("mousedown", onPressCapture, true);
     };
   }, []);
+
+  /*
+   * 作用域核对只在有东西需要保护时运行：浮条出现或多选弹窗打开。
+   * 原来无论有没有浮条，都每 200ms 醒一次；关闭后立刻停表，隐藏的页面也不跑。
+   */
+  const scopeWatchActive = bar !== null || multiOpen;
+  useEffect(() => {
+    if (!scopeWatchActive) return undefined;
+    const check = (): void => {
+      if (!document.hidden) scopeCheckRef.current();
+    };
+    const timer = window.setInterval(check, 200);
+    const onVisible = (): void => { if (!document.hidden) check(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [scopeWatchActive]);
 
   /**
    * 挂在宿主浮层里时，**浮条跟着宿主一起收** ✓。

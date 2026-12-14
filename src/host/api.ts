@@ -863,7 +863,16 @@ export async function handleApiRequest(
     try {
       const root = resolved.root;
       if (record.kind === "list-plans") {
-        await loadLibrary(root);
+        /*
+         * 这里只列 `.knowledgenet/plans`，不需要图谱快照。
+         * 原来调用 `loadLibrary` 时，客户端每 2 秒轮询一次，而图谱缓存只有 1.5 秒：
+         * 轮询永远错过缓存，等于每 2 秒就把整库 Markdown 重读一遍。
+         * 与正文读写接口同样改成只校验 `library.json` 的轻量格式检查。
+         */
+        const format = await checkLibraryFormat(root);
+        if (format.ok === false) {
+          return { status: 200, body: { ok: false, error: { code: format.code, message: format.message } } };
+        }
         const plans = await listPlans(resolved.root);
         return {
           status: 200,

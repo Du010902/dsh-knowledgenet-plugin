@@ -226,7 +226,10 @@ test('节点历史列表按 recordState 过滤（空白 + 归档筛选都由它�
  assert.match(source,/nodeConversations\.recordState\(item\.sessionId/,'列表要按 recordState 过滤 ✓');
  assert.match(source,/nodeConversations\.archivedFilter\(\)/,'筛选值每轮只读一次再逐行用 ✓');
  assert.ok(!/if \(!open\) return;\s*\n\s*const timer = setInterval/.test(source),'复读**不许**只在弹窗打开时进行（去侧栏改筛选会把弹窗关掉 ✗）');
- assert.match(source,/setInterval\(\(\) => setFilterRevision/,'要一直在后台复读筛选值 ✓');
+ assert.match(source,/setInterval\(check, FILTER_POLL_MS\)/,'编辑器开着时仍要复读筛选值（弹窗关着也要跟上侧栏 ✓）');
+ assert.match(source,/if \(next === last\) return;\s*\n\s*last = next;\s*\n\s*setFilterRevision/,'只有筛选值真的变了才触发重渲染 ✓');
+ assert.match(source,/if \(document\.hidden\) return;/,'页面隐藏时不读筛选值 ✓');
+ assert.match(source,/document\.addEventListener\("visibilitychange", onVisible\)/,'回到前台立刻补查一次 ✓');
  assert.ok(!/const rows = useMemo/.test(source),'列表每轮现算，不做记忆化（否则重新打开弹窗会先显示旧值 ✗）');
  assert.match(source,/disabled=\{busy \|\| archived\}/,'已归档的那条要禁掉（点不开的东西不许看着能点 ✗）');
  assert.match(source,/nodeChatArchived/,'已归档要标出来 ✓');

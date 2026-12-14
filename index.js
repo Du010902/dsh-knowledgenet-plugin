@@ -7892,7 +7892,17 @@ async function handleApiRequest(ctx, config, request, learningState = new Learni
 		try {
 			const root = resolved.root;
 			if (record.kind === "list-plans") {
-				await loadLibrary(root);
+				const format = await checkLibraryFormat(root);
+				if (format.ok === false) return {
+					status: 200,
+					body: {
+						ok: false,
+						error: {
+							code: format.code,
+							message: format.message
+						}
+					}
+				};
 				return {
 					status: 200,
 					body: {

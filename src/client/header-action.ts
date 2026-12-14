@@ -12,6 +12,7 @@
  * 动作容器 = 表头里**不含搜索框**但含 button 的那个子元素。
  * 找不到就什么都不做（并留一条日志），宿主改版最多是"按钮不出现"。
  */
+import { modalStyleCss } from "./modal-style.ts";
 
 /** 注册 id（`sidebar.footer.action` 的必填 id） */
 export const ADD_LIBRARY_ID = "knowledgenet.add-library";
@@ -42,39 +43,10 @@ export const RETRY_DELAYS_MS: readonly number[] = [400, 1200, 3000];
 /**
  * 确认弹窗的样式（注入到 document head：弹窗 portal 在 light DOM 里，Shadow 样式管不到）。
  *
- * 颜色全走宿主 token，亮暗主题自动跟随；`position: fixed` 让弹窗不受侧栏祖先变换影响。
+ * 现在与 `ConfirmDialog` 共用 `modal-style.ts`；保留这个导出名兼容既有测试/调用。
  */
 export function confirmDialogCss(): string {
-  return [
-    ".kn-modal-backdrop {",
-    "  position: fixed; inset: 0; z-index: 9999;",
-    "  display: flex; align-items: center; justify-content: center;",
-    "  background: rgba(0, 0, 0, 0.45); }",
-    ".kn-modal {",
-    "  box-sizing: border-box; width: min(420px, calc(100vw - 48px));",
-    "  padding: 18px 20px 14px;",
-    "  border: 1px solid var(--dsw-alias-border-l2);",
-    "  border-radius: 14px;",
-    "  background: var(--dsw-alias-bg-layer-1);",
-    "  color: var(--dsw-alias-label-primary);",
-    "  box-shadow: 0 4px 8px rgb(0 0 0 / 4%), 0 16px 40px rgb(0 0 0 / 12%);",
-    "  font-size: 13px; line-height: 1.5; }",
-    ".kn-modal-title { margin-bottom: 8px; font-size: 15px; font-weight: 600; }",
-    ".kn-modal-body { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; line-height: 1.65; }",
-    ".kn-modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }",
-    ".kn-modal-btn {",
-    "  min-height: 32px; padding: 6px 14px; border: 1px solid var(--dsw-alias-border-l2);",
-    "  border-radius: 8px; background: transparent;",
-    "  color: var(--dsw-alias-label-primary); font: inherit; cursor: pointer; }",
-    ".kn-modal-btn:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); }",
-    ".kn-modal-btn:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }",
-    ".kn-modal-btn:disabled { opacity: .5; cursor: default; }",
-    ".kn-modal-primary {",
-    "  border-color: transparent;",
-    "  background: var(--dsw-alias-brand-primary);",
-    "  color: #ffffff; }",
-    ".kn-modal-primary:hover { filter: brightness(1.06); }",
-  ].join("\n");
+  return modalStyleCss();
 }
 
 export interface AddLibraryOptionsInput {

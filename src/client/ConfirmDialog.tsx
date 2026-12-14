@@ -5,12 +5,15 @@
  * 一句 warning），于是"没问就拒绝"——用户只看到按钮闪一下，看起来就是"点了没反应"（实测过）。
  * 所以这里渲染一个真正的模态层，portal 到 `document.body`：
  * - `position: fixed` 不受侧栏祖先的 `transform` 影响；
- * - 样式由 `confirmDialogCss()` 注入到 head（弹窗在 light DOM 里，Shadow DOM 的样式管不到它）；
- * - Esc = 取消，Enter = 确认，背景点击 = 取消，打开时焦点落在"确认"上。
+ * - 挂载时把 `modalStyleCss()` 注入 head（弹窗在 light DOM 里，Shadow DOM 的样式管不到它）；
+ * - Esc = 取消，Enter = 确认，背景点击 = 取消；
+ * - 非破坏性确认默认聚焦主按钮，破坏性确认默认聚焦保守选项，关闭后焦点归还触发控件。
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { duplicateTitles, nodeDetail } from "./node-search.ts";
+import { deepActiveElement, focusableElements, restorePreviousFocus } from "./modal-focus.ts";
+import { ensureModalStyle } from "./modal-style.ts";
 
 export interface ConfirmDialogProps {
   title: string;
@@ -62,12 +65,34 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactNode {
   const busy = props.busy === true;
   const confirmDisabled = props.confirmDisabled === true || busy;
   const dialogRef = useRef<HTMLDivElement | null>(null);
+  const primaryRef = useRef<HTMLButtonElement | null>(null);
+  const backdropPressed = useRef(false);
   const descriptionId = useId();
 
-  useEffect(() => {
-    if (!dialogRef.current?.contains(document.activeElement)) {
-      dialogRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+  /*
+   * 捕获触发控件要早于任何 autoFocus；因此这里不用 React 的 autoFocus 属性，
+   * 改在 layout effect 里先记下返回目标，再决定初始焦点：
+   * - 非破坏性确认默认聚焦主按钮（与旧版 autoFocus 一致）；
+   * - 破坏性确认默认聚焦第一个按钮（通常是取消/继续编辑，避免回车误删）。
+   * 卸载时只在焦点仍属于弹窗或已掉回 body 时归还，不抢调用方主动设置的新焦点。
+   */
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog === null) return undefined;
+    ensureModalStyle(dialog.ownerDocument);
+    const previous = deepActiveElement(dialog.ownerDocument);
+    if (!dialog.contains(deepActiveElement(dialog.ownerDocument))) {
+      const target = (props.destructive ? null : primaryRef.current)
+        ?? focusableElements(dialog)[0]
+        ?? dialog;
+      target.focus({ preventScroll: true });
     }
+    return () => { restorePreviousFocus(previous, dialog); };
+    // 只在弹窗挂载/卸载时执行；回调与文案变化不影响返回焦点。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === "Tab") {
@@ -100,8 +125,21 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactNode {
 
   if (typeof document === "undefined") return null;
   return createPortal(
-    /* 进行中时点背景也不关（背景点击 = 取消 ⇒ 同样是"放弃"语义 ✗） */
-    <div className="kn-modal-backdrop" role="presentation" onClick={busy ? undefined : onCancel}>
+    /*
+     * 进行中时点背景也不关（背景点击 = 取消 ⇒ 同样是"放弃"语义 ✗）。
+     * 只接受"按下与松开都落在背景"的点击：在正文里拖选文字、松手滑到外面时，
+     * 浏览器仍会把 click 派给最近的公共祖先；不能把这种拖选误判成取消。
+     */
+    <div
+      className="kn-modal-backdrop"
+      role="presentation"
+      onPointerDown={(event) => { backdropPressed.current = event.target === event.currentTarget; }}
+      onClick={(event) => {
+        const fromBackdrop = backdropPressed.current && event.target === event.currentTarget;
+        backdropPressed.current = false;
+        if (!busy && fromBackdrop) onCancel();
+      }}
+    >
       <div
         className="kn-modal"
         ref={dialogRef}
@@ -110,6 +148,7 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactNode {
         aria-busy={busy ? "true" : undefined}
         aria-label={props.title}
         aria-describedby={descriptionId}
+        tabIndex={-1}
         onClick={(event) => { event.stopPropagation(); }}
       >
         <div className="kn-modal-title">{props.title}</div>
@@ -123,8 +162,8 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactNode {
           ) : null}
           <button
             type="button"
+            ref={primaryRef}
             className={props.destructive ? "kn-modal-btn is-danger" : "kn-modal-btn kn-modal-primary"}
-            autoFocus={!props.destructive}
             disabled={confirmDisabled}
             title={confirmDisabled && !busy ? props.message : undefined}
             onClick={onConfirm}

@@ -1015,6 +1015,8 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
    * 做完就把关键词清空、候选收起 —— 镜头已经飞过去了，界面回到干净状态 ✓。
    */
   const focusSearchResult = (index: number): void => {
+    // 保存中不切节点、也不清空关键词：让这次选择原地无效比"搜索框莫名清空"更可预期。
+    if (editorSaving) return;
     const hit = searchMatches[index];
     if (hit === undefined) return;
     void reportDiag("graph-panel", "search-focus", `${hit.via}:${hit.score}`);
