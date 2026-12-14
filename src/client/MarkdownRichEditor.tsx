@@ -71,7 +71,6 @@ import { TableEntry, TableMenu } from "./TableMenu.tsx";
 import { BlockInsertMenu } from "./BlockInsertMenu.tsx";
 import {
   BLOCK_MENU_LITERAL,
-  prepareAfterBlockInsertion,
   prepareContextInsertion,
   readBlockMenuGroups,
   type BlockMenuItemData,
@@ -1118,16 +1117,14 @@ interface TableMenuAnchor {
  * **右键块插入菜单的打开状态** ✓（`design/editor-block-menu-redesign.md` ✓）。
  *
  * 三样东西缺一不可：
- * - `x` / `y`：宿主 Menu 的 portal 定位坐标（视口坐标 = 右键落点 / ＋ 手柄右侧 ✓）；
+ * - `x` / `y`：宿主 Menu 的 portal 定位坐标（视口坐标 = 右键落点 ✓）；
  * - `anchor`：文档里准备插入的位置 ✓（选中条目时才真正动文档 ✗ —— 直接 Esc 取消不能改正文 ✓）；
- * - `mode`：`context` = 右键（能拆段落就拆 ✓）、`after` = ＋ 手柄（总在这一块后面插 ✓）。
  * `groups` 是打开那一刻的 Crepe 条目快照 ✓（菜单渲染期间不会变 ✓）。
  */
 interface BlockMenuBlockState {
   x: number;
   y: number;
   anchor: number;
-  mode: "context" | "after";
   groups: BlockMenuGroupData[];
 }
 
@@ -1135,7 +1132,7 @@ interface BlockMenuBlockState {
 const EMPTY_BLOCK_MENU_GROUPS: BlockMenuGroupData[] = [];
 
 /**
- * **编辑器自己的浮动 UI / 菜单 / 手柄** ✓（点它们不算"点正文" ✓）。
+ * **编辑器自己的浮动 UI / 菜单** ✓（点它们不算"点正文" ✓）。
  *
  * 用途：
  * - 右键菜单不接管这些位置 ✓（保留原生 / 它们自己的菜单 ✓）；
@@ -1152,7 +1149,6 @@ const EDITOR_FLOATING_UI_SELECTOR = [
   ".language-picker",
   ".search-box",
   ".language-list",
-  ".milkdown-block-handle",
   ".kn-table-menu",
   ".kn-block-menu",
   "[data-kn-block-menu]",
@@ -1729,7 +1725,7 @@ export function MarkdownRichEditor(props: {
   /**
    * **选中块菜单的一项 ⇒ 准备空段落 ⇒ 执行 Crepe 的同源命令** ✓。
    *
-   * 顺序不能反 ✗：`prepareAfterBlockInsertion` / `prepareContextInsertion` 会派发一次选区事务，
+   * 顺序不能反 ✗：`prepareContextInsertion` 会派发一次选区事务，
    * 命令（`setBlockTypeCommand` / `addBlockTypeCommand` …）作用在刚准备好的空段落上 ✓。
    */
   const runBlockMenuItem = useCallback((key: string): void => {
@@ -1747,16 +1743,14 @@ export function MarkdownRichEditor(props: {
       reportRef.current?.("block-menu-missing-item", { key });
       return;
     }
-    const prepared = current.mode === "after"
-      ? prepareAfterBlockInsertion(view, current.anchor)
-      : prepareContextInsertion(view, current.anchor);
+    const prepared = prepareContextInsertion(view, current.anchor);
     if (!prepared) {
-      reportRef.current?.("block-menu-prepare-failed", { key, mode: current.mode });
+      reportRef.current?.("block-menu-prepare-failed", { key });
       return;
     }
     try {
       crepe.editor.action((ctx: Ctx) => { item.onRun?.(ctx); });
-      reportRef.current?.("block-menu-insert", { key, mode: current.mode });
+      reportRef.current?.("block-menu-insert", { key });
     } catch (error) {
       reportRef.current?.("block-menu-insert-failed", { key, error: String(error) });
     }
@@ -2060,21 +2054,18 @@ export function MarkdownRichEditor(props: {
         },
         [CrepeFeature.BlockEdit]: {
           /*
-           * **块手柄收进编辑卡片左侧留白** ✓（不要浮在卡片外）：
-           * Crepe 默认把手柄放在正文左侧再留 16px 距离；在笔记阅读栏里正文本来就窄，
-           * 算出来的手柄位置会落到卡片外，被 overflow:hidden 裁掉 ⇒ 既看不见也点不到。
-           * offset 归零后，手柄紧贴正文左缘；左侧留白由 editor-overrides.css 的 gutter 规则提供。
+           * **块级手柄已去掉**（2026-12-14 用户要求）：Crepe 把「块菜单 builder」与「＋/拖拽手柄视图」
+           * 绑在同一个 BlockEdit 特性里。这里保留 `buildMenu` 只为了拿条目快照；
+           * 手柄 DOM 在编辑器挂载后由下面的主 effect 直接移除（CSS 也兜底 display:none）。
+           * 因此块菜单入口只剩正文 / 正文下方空白处右键。
            */
-          blockHandle: {
-            getOffset: () => 0,
-          },
           /*
            * **块菜单条目来源** ✓（`design/editor-block-menu-redesign.md` ✓）。
            *
            * `buildMenu` 是 Crepe 的官方扩展点 ✓；这里只把 builder 快照留下来 ✓ ——
            * 右键菜单直接复用它的 label / icon /命令（`onRun`）✓，命令行为与旧斜杠菜单完全同源 ✓。
            * Crepe 自己的斜杠 UI 由构建补丁关掉 ✗（`scripts/slash-menu-patch.mjs` ✓）——
-           * 用户反馈输入 `/` 会误判，所以触发入口只保留**右键**与 **＋ 手柄** ✓。
+           * 用户反馈输入 `/` 会误判，所以触发入口只保留**右键** ✓。
            */
           buildMenu: (builder) => {
             blockMenuBuilderRef.current = builder;
@@ -2413,7 +2404,7 @@ export function MarkdownRichEditor(props: {
      * 这些位置**不接管** ✓（保留用户熟悉的原有菜单）：
      * - 表格单元格：表格自己的行列操作菜单（`onTableContext` ✓，README 承诺过 ✓）；
      * - 代码块 / 图片块：浏览器原生菜单（复制源码、保存图片 ✓）；
-     * - 编辑器里的浮动工具（工具栏 / 链接预览 / 语言选择 / 表格菜单 / 块手柄 ✓）；
+     * - 编辑器里的浮动工具（工具栏 / 链接预览 / 语言选择 / 表格菜单 ✓）；
      * - 已有**非空文字选区**：多半是想"复制" ✓；
      * - 只读 / 初始化中 / 失败 / 条目快照没拿到 ✓（宁可让原生菜单出现，也不弹空菜单 ✗）。
      */
@@ -2444,65 +2435,11 @@ export function MarkdownRichEditor(props: {
       event.preventDefault();
       event.stopPropagation();
       setBlockMenu({
-        x: event.clientX, y: event.clientY, anchor, mode: "context", groups,
+        x: event.clientX, y: event.clientY, anchor, groups,
       });
       reportRef.current?.("block-menu-open", { via: "context", anchor });
     };
     root.addEventListener("contextmenu", onBlockMenuContext, true);
-
-    /*
-     * **`＋` 块手柄 ⇒ 同一个块菜单** ✓（`design/editor-block-menu-redesign.md` ✓）。
-     *
-     * 上游的加号按钮原本会"插空段落 → 打开自己的斜杠菜单" ✗；斜杠菜单已被构建补丁关掉 ✓
-     * ⇒ 这里在**捕获阶段**拦下它 ✓（Vue 的处理器挂在按钮自己身上 ✓），改成
-     * "在悬停的顶层块之后插入 + 我们的菜单" ✓。
-     * 第二个 `.operation-item` 是拖拽手柄 ⇒ 不拦 ✓（拖动改顺序照旧 ✓）。
-     */
-    const addButtonOf = (target: EventTarget | null): HTMLElement | null => {
-      if (!(target instanceof Element)) return null;
-      const item = target.closest<HTMLElement>(".milkdown-block-handle .operation-item");
-      if (item === null) return null;
-      const first = item.parentElement?.querySelector<HTMLElement>(".operation-item") ?? null;
-      return first === item ? item : null;
-    };
-    const onBlockHandlePointerDown = (event: PointerEvent): void => {
-      if (readOnlyRef.current || addButtonOf(event.target) === null) return;
-      event.preventDefault();
-      event.stopPropagation();
-    };
-    const onBlockHandlePointerUp = (event: PointerEvent): void => {
-      const button = addButtonOf(event.target);
-      if (button === null || readOnlyRef.current) return;
-      const view = viewRef.current;
-      if (view === null || !readyRef.current || failedRef.current) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      const groups = readBlockMenuGroups(blockMenuBuilderRef.current);
-      if (groups.length === 0) return;
-      /*
-       * 悬停块 = **垂直中心离手柄最近**的那个顶层块 ✓
-       * （手柄是 floating-ui 贴在那块左边的 ✓，不依赖我们自己的命中算法 ✓）。
-       */
-      const handleRect = button.getBoundingClientRect();
-      const centerY = handleRect.top + handleRect.height / 2;
-      let closest: Element | null = null;
-      let closestDistance = Number.POSITIVE_INFINITY;
-      for (const child of Array.from(view.dom.children)) {
-        if (!(child instanceof HTMLElement)) continue;
-        const rect = child.getBoundingClientRect();
-        if (rect.height <= 0) continue;
-        const distance = Math.abs((rect.top + rect.bottom) / 2 - centerY);
-        if (distance < closestDistance) { closest = child; closestDistance = distance; }
-      }
-      let anchor = view.state.selection.from;
-      if (closest !== null) {
-        try { anchor = view.posAtDOM(closest, 0); } catch { /* 落回当前选区 ✓ */ }
-      }
-      setBlockMenu({ x: Math.round(handleRect.right + 6), y: Math.round(handleRect.top), anchor, mode: "after", groups });
-      reportRef.current?.("block-menu-open", { via: "handle", anchor });
-    };
-    root.addEventListener("pointerdown", onBlockHandlePointerDown, true);
-    root.addEventListener("pointerup", onBlockHandlePointerUp, true);
 
     /*
      * **代码块"复制"改写成多格式剪贴板** ✓
@@ -2951,6 +2888,26 @@ export function MarkdownRichEditor(props: {
     imageObserver?.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ["src", "style"] });
 
     /*
+     * **块级手柄已移除**（用户 2026-12-14 明确要求）：Crepe 的 BlockEdit 特性把块菜单 builder 与
+     * 悬浮的 `.milkdown-block-handle`（＋ / 拖拽）绑在一起；这里保留 builder 供右键菜单使用，
+     * 并在手柄节点挂载的同一轮微任务里把它从 DOM 移除（样式层另有 `display:none !important` 兜底，
+     * 避免移除前闪一帧）。不保留相关事件监听或菜单入口。
+     */
+    const stripBlockHandle = (): void => {
+      for (const handle of Array.from(root.querySelectorAll(".milkdown-block-handle"))) handle.remove();
+    };
+    const blockHandleObserver = typeof MutationObserver === "function"
+      ? new MutationObserver((records) => {
+        const added = records.some((record) => [...record.addedNodes].some((node) => node.nodeType === 1
+          && ((node as Element).matches(".milkdown-block-handle")
+            || (node as Element).querySelector?.(".milkdown-block-handle") !== null)));
+        if (added) stripBlockHandle();
+      })
+      : null;
+    blockHandleObserver?.observe(root, { childList: true, subtree: true });
+    stripBlockHandle();
+
+    /*
      * **首帧渲染稳定后才显示** ✓（配合 `.kn-editor-rich[data-pending]` ✓）。
      *
      * Crepe `create()` 刚完成时可能还是"默认 schema 的过渡渲染"（代码块/公式块还没换成
@@ -3241,8 +3198,6 @@ export function MarkdownRichEditor(props: {
       root.removeEventListener("click", onBlankAreaFallback);
       root.removeEventListener("pointerdown", onRootPointerDownTrack, true);
       root.removeEventListener("contextmenu", onBlockMenuContext, true);
-      root.removeEventListener("pointerdown", onBlockHandlePointerDown, true);
-      root.removeEventListener("pointerup", onBlockHandlePointerUp, true);
       root.removeEventListener("click", onCopyClick, true);
       root.removeEventListener("copy", onCopySelection, true);
       root.removeEventListener("pointerdown", onLatexInlineConfirm, true);
@@ -3270,6 +3225,7 @@ export function MarkdownRichEditor(props: {
       resizeObserver?.disconnect();
       languageObserver?.disconnect();
       imageObserver?.disconnect();
+      blockHandleObserver?.disconnect();
       revealObserver?.disconnect();
       revealObserver = null;
       if (revealFrame !== null) {

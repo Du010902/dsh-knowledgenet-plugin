@@ -10,7 +10,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
  * a. 段落右键弹菜单（中文条目、弹在右键坐标附近）；b. 选「代码块」真的插入且 Markdown 含 ```；
  * c. Esc 关菜单且正文不变；d. 输入 "/" 不再弹任何菜单、"/" 只是普通字符；
  * e. 正文下方空白右键 ⇒ 菜单出现且插到文档末尾；f. 表格单元格右键 ⇒ 表格菜单而非块菜单；
- * g. 代码块内右键 ⇒ 不弹块菜单；h. ＋ 块手柄 ⇒ 同一菜单且插在悬停段之后；
+ * g. 代码块内右键 ⇒ 不弹块菜单；h. 块级手柄组件已移除（悬停也不出现）；
  * i. 已有文字选区右键 ⇒ 不弹块菜单（保留原生菜单）；j. 全程无 pageerror。
  *
  * ⚠️ 宿主 `Menu`（`@deepseek-ai/dsh-client-ui-primitives`）没有 DSH 样式表可加载，
@@ -20,8 +20,8 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
  * 替身的定位按宿主行为**夹进视口**（`left/top` 不越界），否则 `＋` 手柄贴着边缘时菜单会点到视口外。
  *
  * ⚠️ 页面样式按生产补：Crepe 主题 CSS 生产里由 `build.mjs` 拼进面板样式（KN_PANEL_CSS），
- * harness 没有 ⇒ 直接读同一份 `theme/common/block-edit.css`（块手柄 / 斜杠菜单的定位与 data-show 显隐），
- * 再给 `.milkdown` 居中阅读栏 + 面板内边距 —— 否则块手柄没有左侧空间、浮动 UI 会排在文档流里吃掉右键。
+ * harness 没有 ⇒ 直接读同一份 `theme/common/block-edit.css`（斜杠菜单等浮动 UI 的基础规则），
+ * 再给 `.milkdown` 居中阅读栏 + 面板内边距。
  *
  * 运行：
  *   $env:KN_PROJECT='D:/AppInstallation/DSH/deepseek-harness'
@@ -76,7 +76,7 @@ const compiled=readFileSync(new URL('../client.js',import.meta.url),'utf8').repl
 if(!compiled.includes('exports.MarkdownRichEditor = MarkdownRichEditor;'))throw Error('client.js 里没有 exports.apply，无法暴露 MarkdownRichEditor；先构建');
 /*
  * 生产里 Crepe 主题 CSS 由面板样式一起注入（`build.mjs` 把 crepe common + theme 拼进 KN_PANEL_CSS）；
- * harness 直接挂 MarkdownRichEditor、没有面板样式 ⇒ 读同一份 Crepe `block-edit.css`（块手柄 / 斜杠菜单的
+ * harness 直接挂 MarkdownRichEditor、没有面板样式 ⇒ 读同一份 Crepe `block-edit.css`（斜杠菜单等浮动 UI 的
  * 定位与 data-show 显隐），再按生产布局补：居中阅读栏（≤860px）+ 面板内边距，手柄才有左侧空间。
  */
 const blockEditCss=readFileSync(new URL('../node_modules/@milkdown/crepe/lib/theme/common/block-edit.css',import.meta.url),'utf8');
@@ -203,19 +203,16 @@ try{
   await page.mouse.click(codeBox.x+codeBox.width/2,codeBox.y+24,{button:'right'});
   await page.waitForTimeout(300);
   if(await menu.count())throw Error('代码块内右键弹了块菜单');
-  step='h';/* h. ＋ 块手柄 ⇒ 同一块菜单，且插在悬停段之后 */
+  step='h';/* h. 块级手柄组件已被移除：悬停段落也不出现任何手柄节点 */
   await mount('第一段\n\n第二段');
   const hoveredParagraph=page.locator('.ProseMirror p').first();
   await hoveredParagraph.hover();
-  const handle=page.locator('.milkdown-block-handle[data-show="true"]').first();
-  await handle.waitFor({state:'visible',timeout:5000});
-  await handle.locator('.operation-item').first().click();
-  await menu.waitFor({state:'visible',timeout:5000});
-  await menu.getByRole('menuitem',{name:'代码块',exact:true}).click();
-  await page.locator('.milkdown-code-block').waitFor({state:'visible',timeout:5000});
-  const afterHandle=await flush();
-  const paragraphAt=afterHandle.indexOf('第一段'),fenceAt=afterHandle.indexOf('```'),secondAt=afterHandle.indexOf('第二段');
-  if(!(paragraphAt>=0&&fenceAt>paragraphAt&&secondAt>fenceAt))throw Error('＋手柄插入位置不对（应在悬停段之后、第二段之前）：'+JSON.stringify(afterHandle));
+  await page.waitForTimeout(350);
+  const handleCount=await page.locator('.milkdown-block-handle').count();
+  const operationCount=await page.locator('.operation-item').count();
+  if(handleCount!==0||operationCount!==0)throw Error('块级手柄组件仍残留在 DOM 中：'+JSON.stringify({handleCount,operationCount}));
+  const afterHover=await flush();
+  if(afterHover.includes('```'))throw Error('悬停段落不应再插入任何块：'+JSON.stringify(afterHover));
   step='i';/* i. 已有文字选区右键 ⇒ 不弹块菜单（保留原生菜单），正文不变 */
   await mount('选中这段文字');
   const selectedParagraph=page.locator('.ProseMirror p').first();
@@ -230,7 +227,7 @@ try{
   if(selectionText!=='选中这段文字')throw Error('已有文字选区时右键改动了正文：'+JSON.stringify(selectionText));
   step='j';/* j. 无 pageerror */
   if(errors.length)throw Error(errors.join('\n'));
-  console.log('浏览器通过：段落右键弹中文块菜单并插入代码块；公式块首次输入不收编辑区；Esc 不改正文；输入 / 不再弹菜单；空白处右键插到末尾；表格/代码块右键不弹块菜单；＋手柄插在悬停段之后；有选区右键不弹块菜单；无运行时异常。');
+  console.log('浏览器通过：段落右键弹中文块菜单并插入代码块；公式块首次输入不收编辑区；Esc 不改正文；输入 / 不再弹菜单；空白处右键插到末尾；表格/代码块右键不弹块菜单；块级手柄 DOM 已移除且悬停无副作用；有选区右键不弹块菜单；无运行时异常。');
 }catch(error){
   if(page)await page.evaluate(()=>({markdown:window.handle?.current?.flush?.(),reports:window.reports?.slice(-12),menus:[...document.querySelectorAll('[data-kn-block-menu],[role="menu"]')].map(e=>({cls:e.className,text:e.innerText.slice(0,200)})),body:document.body.innerHTML.slice(0,300)})).then(diagnostics=>console.error('诊断：'+JSON.stringify({...diagnostics,pageErrors:errors}))).catch(()=>{});
   throw error;

@@ -1398,8 +1398,7 @@
 /* 工具栏与浮层留在本插件容器内 ✓（不污染宿主全局样式 ✓） */
 .kn-editor-rich .milkdown-toolbar,
 .kn-editor-rich .milkdown-link-preview,
-.kn-editor-rich .milkdown-link-edit,
-.kn-editor-rich .milkdown-block-handle {
+.kn-editor-rich .milkdown-link-edit {
   z-index: 5;
 }
 

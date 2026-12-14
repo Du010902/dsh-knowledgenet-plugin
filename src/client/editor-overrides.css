@@ -1382,95 +1382,16 @@
   background-color: transparent;
 }
 
-/* ------------------- ⑮ 文档手感：块手柄归位、响应式工具栏、任务复选框与细节动效 ------------------- */
+/* ------------------- ⑮ 文档手感：响应式工具栏、任务复选框与细节动效 ------------------- */
 
 /*
- * **块手柄必须待在编辑卡片左边的留白里** ✓。
- *
- * Crepe 默认给正文留 16px 偏移、宽 66px 的双按钮手柄；但笔记编辑器的阅读栏没有
- * 120px 的侧边留白，算出来的位置会落到卡片左侧外部，被 `.kn-editor { overflow:hidden }`
- * 整块裁掉（实测 rect.x = -38）⇒ 用户看不到悬浮的「＋」与拖拽排序入口 ✗。
- *
- * 这里和 `MarkdownRichEditor.tsx` 的 `blockHandle.getOffset: () => 0` 配合：
- * 左内边距提供刚好容纳手柄的装订线（gutter），手柄紧贴正文左缘但不压字。
- * 窄面板用 24px 的紧凑手柄，宽面板换成 28px（图标 16/18px 同步），两档宽度都刚好放下。
+ * **块级手柄组件已移除**（2026-12-14 用户要求）：JS 在挂载时把 Crepe 自动插入的
+ * `.milkdown-block-handle` 从 DOM 移除，这里同时兜底隐藏，保证不会闪现或拦截点击。
+ * 正文左右留白恢复原有的居中平衡（不再为手柄保留装订线）。
  */
-.kn-root .kn-editor-rich {
-  padding-left: 56px;
-  padding-right: 24px;
-}
-
 .kn-root .kn-editor-rich .milkdown .milkdown-block-handle {
-  box-sizing: border-box;
-  gap: 0;
-  padding: 2px;
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-overlay);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 4%), 0 4px 12px rgb(0 0 0 / 10%);
-  user-select: none;
-  opacity: 0;
-  transform: translateX(-3px);
-  transition: opacity 120ms ease, transform 120ms ease;
-}
-
-.kn-root .kn-editor-rich .milkdown .milkdown-block-handle[data-show="true"] {
-  opacity: 1;
-  transform: translateX(0);
-}
-
-.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  padding: 4px;
-  border-radius: 6px;
-  color: var(--dsw-alias-label-secondary);
-  transition: background-color 120ms ease, color 120ms ease;
-}
-
-.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item svg {
-  width: 16px;
-  height: 16px;
-  color: currentColor;
-  fill: currentColor;
-}
-
-.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item:first-child {
-  cursor: pointer;
-}
-
-.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item:nth-child(2) {
-  cursor: grab;
-}
-
-.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item:nth-child(2):active {
-  cursor: grabbing;
-}
-
-.kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item:hover {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-@container (min-width: 600px) {
-  .kn-root .kn-editor-rich {
-    padding-left: 64px;
-    padding-right: 40px;
-  }
-
-  .kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item {
-    width: 28px;
-    height: 28px;
-  }
-
-  .kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item svg {
-    width: 18px;
-    height: 18px;
-  }
+  display: none !important;
+  pointer-events: none !important;
 }
 
 /*
@@ -1690,8 +1611,7 @@
     animation: kn-editor-toolbar-in 130ms var(--kn-ease);
   }
 
-  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar .toolbar-item:active,
-  .kn-root .kn-editor-rich .milkdown .milkdown-block-handle .operation-item:active {
+  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar .toolbar-item:active {
     transform: scale(0.94);
   }
 

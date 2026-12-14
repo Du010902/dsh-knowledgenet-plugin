@@ -92,7 +92,7 @@ async function showToolbar(page) {
   return toolbar;
 }
 
-test("wide editor: gutter block handle, tinted responsive toolbar, custom task checkboxes", async t => {
+test("wide editor: block handle removed, tinted responsive toolbar, custom task checkboxes", async t => {
   const { page, errors } = await openEditor(t, 760);
 
   const tasks = await page.evaluate(() => {
@@ -134,26 +134,18 @@ test("wide editor: gutter block handle, tinted responsive toolbar, custom task c
     return sr.querySelectorAll(".milkdown-list-item-block .label.checked").length === 2;
   });
 
-  // 块手柄：悬浮段落时可发现，并且完整落在编辑卡片左边的留白里，不压正文。
+  // 块级手柄组件已整体移除：悬停段落也不允许再出现 / 插入任何手柄 DOM。
   await paragraph(page).hover();
-  await page.waitForFunction(() => {
+  await page.waitForTimeout(320);
+  const handles = await page.evaluate(() => {
     const sr = document.querySelector("#app > div > div").shadowRoot;
-    return sr.querySelector(".milkdown-block-handle")?.getAttribute("data-show") === "true";
+    return {
+      count: sr.querySelectorAll(".milkdown-block-handle").length,
+      operations: sr.querySelectorAll(".milkdown-block-handle .operation-item").length,
+      rootOperations: sr.querySelectorAll(".operation-item").length,
+    };
   });
-  await page.waitForTimeout(220);
-  const handle = await page.evaluate(() => {
-    const sr = document.querySelector("#app > div > div").shadowRoot;
-    const box = el => { const r = el.getBoundingClientRect(); return { left:r.left, right:r.right, width:r.width, top:r.top, height:r.height }; };
-    const h = sr.querySelector(".milkdown-block-handle");
-    const p = [...sr.querySelectorAll(".ProseMirror p")].find(el => el.textContent?.includes("点积的方差"));
-    const items = [...h.querySelectorAll(".operation-item")].map(el => ({ width: getComputedStyle(el).width, display: getComputedStyle(el).display }));
-    return { editor: box(sr.querySelector(".kn-editor")), block: box(p), handle: box(h), items, opacity: getComputedStyle(h).opacity };
-  });
-  assert.equal(handle.items.length, 2, "宽面板同时提供 + 插入与拖拽排序两个手柄");
-  assert.ok(handle.items.every(item => item.display !== "none" && item.width === "28px"));
-  assert.ok(handle.handle.left >= handle.editor.left, `手柄左边不能跑出编辑卡片：${JSON.stringify(handle)}`);
-  assert.ok(handle.handle.right <= handle.block.left + 1, `手柄不能压住正文：${JSON.stringify(handle)}`);
-  assert.equal(handle.opacity, "1");
+  assert.deepEqual(handles, { count: 0, operations: 0, rootOperations: 0 }, "块级手柄 DOM 已从编辑器移除");
 
   const toolbar = await showToolbar(page);
   const wide = await page.evaluate(() => {
@@ -186,40 +178,28 @@ test("wide editor: gutter block handle, tinted responsive toolbar, custom task c
       editor: getComputedStyle(sr.querySelector(".kn-editor")).animationName,
       toolbar: getComputedStyle(sr.querySelector(".milkdown-toolbar")).animationName,
       task: getComputedStyle(sr.querySelector(".label.checked")).transitionDuration,
-      handle: getComputedStyle(sr.querySelector(".milkdown-block-handle")).transitionDuration,
     };
   });
   assert.equal(reduced.editor, "none", "减少动态效果时编辑卡片不做入场动画");
   assert.equal(reduced.toolbar, "none", "减少动态效果时工具栏不做入场动画");
   assert.ok(reduced.task === "0s" || reduced.task === "0s, 0s, 0s", "减少动态效果时任务复选框无过渡");
-  assert.ok(reduced.handle === "0s" || reduced.handle === "0s, 0s", "减少动态效果时块手柄无过渡");
   assert.deepEqual(errors, []);
 });
 
 for (const width of [430, 350]) {
-  test(`narrow editor (${width}px): compact toolbar stays complete and handle stays in gutter`, async t => {
+  test(`narrow editor (${width}px): compact toolbar stays complete and block handle stays removed`, async t => {
     const { page, errors } = await openEditor(t, width, 720);
 
     await paragraph(page).hover();
-    await page.waitForFunction(() => {
+    await page.waitForTimeout(320);
+    const handles = await page.evaluate(() => {
       const sr = document.querySelector("#app > div > div").shadowRoot;
-      return sr.querySelector(".milkdown-block-handle")?.getAttribute("data-show") === "true";
-    });
-    await page.waitForTimeout(220);
-    const handle = await page.evaluate(() => {
-      const sr = document.querySelector("#app > div > div").shadowRoot;
-      const box = el => { const r = el.getBoundingClientRect(); return { left:r.left, right:r.right, width:r.width }; };
-      const h = sr.querySelector(".milkdown-block-handle");
-      const p = [...sr.querySelectorAll(".ProseMirror p")].find(el => el.textContent?.includes("点积的方差"));
       return {
-        editor: box(sr.querySelector(".kn-editor")), block: box(p), handle: box(h),
-        items: [...h.querySelectorAll(".operation-item")].map(el => ({ width: getComputedStyle(el).width, display: getComputedStyle(el).display })),
+        count: sr.querySelectorAll(".milkdown-block-handle").length,
+        operations: sr.querySelectorAll(".operation-item").length,
       };
     });
-    assert.equal(handle.items.length, 2, "窄面板也保留 + 与拖拽手柄，而不是把功能藏掉");
-    assert.ok(handle.items.every(item => item.display !== "none" && item.width === "24px"));
-    assert.ok(handle.handle.left >= handle.editor.left, `窄面板手柄左边不能跑出卡片：${JSON.stringify(handle)}`);
-    assert.ok(handle.handle.right <= handle.block.left + 1, `窄面板手柄不能压住正文：${JSON.stringify(handle)}`);
+    assert.deepEqual(handles, { count: 0, operations: 0 }, "窄面板也不再出现任何块手柄节点");
 
     const toolbar = await showToolbar(page);
     const narrow = await page.evaluate(() => {
