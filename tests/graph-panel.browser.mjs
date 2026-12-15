@@ -60,8 +60,9 @@ test("space hints match the scene, search returns keyboard focus and the note is
   const page = await panel(t);
   const canvas = page.locator(".universe");
   await canvas.waitFor();
-  assert.match(await canvas.getAttribute("aria-label"), /F 定位选中节点/);
-  assert.match(await canvas.locator(".universe-hint").innerText(), /拖动旋转/);
+  assert.doesNotMatch(await canvas.getAttribute("aria-label"), /Shift|平移|定位/);
+  assert.equal((await canvas.locator(".universe-hint").innerText()).trim(), "拖动旋转");
+  assert.equal(await canvas.locator(".universe-offstage, kbd").count(), 0);
   const search = page.locator(".kn-search-field");
   await search.fill("topic3");
   await search.press("Enter");
@@ -162,18 +163,21 @@ test("context menu fits viewport, IME, candidate cancellation and explicit reuse
   const writes = () => page.evaluate(() => window.requests.filter(r => r.kind === "add-prerequisite"));
   assert.equal((await writes())[0].toId,"n2");
   await page.evaluate(() => { window.respond = b => b.kind === "add-prerequisite" && !b.toId && !b.create
-    ? {ok:true,added:{candidates:[{id:"n1",title:"词向量"},{id:"n4",title:"梯度下降"}]}} : null; });
+    ? {ok:true,added:{candidates:[{id:"n1",title:"同名笔记",path:"Nodes/原理.md"},{id:"n4",title:"同名笔记",path:"Nodes/方法.md"}]}} : null; });
   await menu(page);
   await page.locator(".kn-menu-item").filter({hasText:"添加前置"}).click();
   await field.fill("相近词");
   await field.press("Enter");
   await page.locator(".kn-candidate").last().waitFor();
+  assert.deepEqual(await page.locator(".kn-candidate small").allTextContents(), ["原理.md","方法.md"]);
+  assert.equal(await page.locator(".kn-candidate[aria-pressed=true] svg:last-child").isVisible(), true);
   await page.keyboard.press("Escape");
   await page.locator(".kn-modal").waitFor({state:"detached"});
   assert.equal((await writes()).length,2);
   assert.equal(await field.inputValue(),"相近词");
   await field.press("Enter");
   await page.locator(".kn-candidate").last().click();
+  assert.equal(await page.locator(".kn-candidate").first().locator("svg:last-child").isVisible(), false);
   await page.locator(".kn-modal-primary").click();
   await field.waitFor({state:"detached"});
   assert.equal((await writes()).at(-1).toId,"n4");

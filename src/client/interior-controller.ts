@@ -12,7 +12,7 @@
  *
  * **平面模式**（用户 2026-11-11，节点数 ≤ `SPACE_FLAT_MAX_NODES`）：
  * 引擎按节点数显式调用 `setFlat(true)` ⇒ 图谱 S 归位、相机固定正面、
- * 拖动**不再旋转**（Shift 平移保留）；节点绘制与 UI 样式一律不变 ✓。
+ * 拖动不改变视角，点击和右键行为与三维模式相同。
  *
  * 渲染/标签/拾取全部走 `basis()` 给出的**等效相机基向量**（把 S 折进去），
  * 所以那些既有代码一行都不用改 ✓。
@@ -23,7 +23,6 @@ import type { CameraCommand, CameraState, ProjectedNode, Vec3, Viewport } from "
 import type { ContextHit } from "../vendor/upstream/graph3d/navigation.ts";
 
 import {
-  aimAt,
   anchorFromRay,
   anchorReachable,
   applySceneRotation,
@@ -33,7 +32,6 @@ import {
   effectiveBasis,
   fitSphere,
   grabAnchor,
-  panEye,
   projectDisplay,
   quatConjugate,
   quatSlerp,
@@ -45,10 +43,10 @@ import {
   type InteriorState,
 } from "./interior-navigation.ts";
 import { pickClippedEdge } from "./edge-picking.ts";
-import { currentQuat, freeBasis, quatMultiply, quatNormalize, type Quat } from "./trackball.ts";
+import { currentQuat, freeBasis, quatMultiply, quatNormalize, rotateVec, type Quat } from "./trackball.ts";
 
-/** 定位动画时长（毫秒）；「减少动态效果」时降为 1ms（与上游一致） */
-const FOCUS_DURATION_MS = 620;
+/** 全图取景过渡时长，系统要求减少动画时直接到位。 */
+const FIT_DURATION_MS = 620;
 /** 视野角（与引擎渲染、`fitDistance` 用的一致） */
 const FOV_DEG = 50;
 /**
@@ -104,11 +102,10 @@ export type FitReason = "initial" | "settle" | "command";
 type CarriedState = InteriorState & { frozen?: boolean };
 type CameraWithState = CameraState & { [STATE_KEY]?: CarriedState };
 
-/** 控制器选项：与上游 `NavigationOptions` 同形（这样引擎侧不用改） */
+/** 插件控制器选项。程序化取景通过 command() 传入。 */
 export interface InteriorNavigationOptions {
   element: HTMLElement;
   initial: CameraState;
-  edgeLength: number;
   /**
    * 知识库身份（引擎构造时从**显式选项**里带过来 ✓）。
    * 重新整理事件按它认领：两个图谱面板并存时只响应自己那一个 ✓。
@@ -121,7 +118,6 @@ export interface InteriorNavigationOptions {
   onEdgeHover?(index: number | null): void;
   onSelectEdge?(index: number | null): void;
   onContextMenu(hit: ContextHit, clientX: number, clientY: number): void;
-  onLocate(): void;
   onCameraChange(): void;
   onUserCameraInput?(): void;
 }
@@ -130,11 +126,8 @@ interface PointerState {
   id: number;
   startX: number;
   startY: number;
-  lastX: number;
-  lastY: number;
   moved: boolean;
   captured: boolean;
-  panUnit: number | null;
 }
 
 interface Animation {
@@ -153,7 +146,7 @@ const lerp3 = (a: Vec3, b: Vec3, t: number): Vec3 => [
 ];
 const clampNum = (value: number, min: number, max: number): number => Math.min(max, Math.max(min, value));
 
-/** 画布内还有「返回画面」等控件，点击图标时也要把事件留给按钮。 */
+/** 将画布内控件的点击留给控件本身，包括点击图标的情况。 */
 function isControl(event: MouseEvent): boolean {
   return Boolean((event.target as Element | null)?.closest?.(
     "button, input, select, textarea, a[href], [contenteditable=true], [role=button]",
@@ -200,7 +193,6 @@ export class InteriorNavigation {
   private hoverEdge: number | null = null;
   private hoverFrame: number | null = null;
   private hoverPoint: { clientX: number; clientY: number } | null = null;
-  private bounds: Bounds = boundsOf(new Float32Array(0), 0);
   private viewport: Viewport = { width: 800, height: 600 };
   /** 用户是否已经自己操作过相机：操作过就**冻结球心** ✓ */
   private userInteracted = false;
@@ -252,7 +244,6 @@ export class InteriorNavigation {
     element.addEventListener("pointerleave", this.onPointerLeave);
     element.addEventListener("dblclick", this.onDoubleClick);
     element.addEventListener("contextmenu", this.onContextMenu);
-    window.addEventListener("keydown", this.onKeyDown);
     window.addEventListener("blur", this.onWindowBlur);
     window.addEventListener(RELAYOUT_EVENT, this.onRelayoutRequest);
     document.addEventListener("visibilitychange", this.onVisibilityChange);
@@ -499,7 +490,6 @@ export class InteriorNavigation {
 
   /** 外部（每帧）更新：包围体、视口、节点坐标（线段拾取要用世界坐标 ✓） */
   setFrameContext(bounds: Bounds, viewport: Viewport, positions?: Float32Array, count?: number): void {
-    this.bounds = bounds;
     const resized = viewport.width !== this.viewport.width || viewport.height !== this.viewport.height;
     this.viewport = viewport;
     /* 画布尺寸变了（侧栏拖宽/窗口缩放）⇒ 构图可能过大或过小，下一帧复核占比 ✓ */
@@ -562,39 +552,9 @@ export class InteriorNavigation {
 
   /* ------------------------------- 相机命令 ------------------------------- */
 
-  command(command: CameraCommand, index: number | null, positions: Float32Array, count: number): void {
-    this.positions = positions;
-    this.positionCount = count;
-    if (command.type === "fitAll") {
-      this.fitAll(positions, count, true);
-      return;
-    }
-    if (index === null || index < 0 || index >= count) return;
-    /* 用户明确要"定位到某个节点" ⇒ 不要再用占比兜底把镜头拉回全景 ✗ */
-    this.coveragePending = false;
-    const target: Vec3 = [
-      positions[index * 3] ?? 0,
-      positions[index * 3 + 1] ?? 0,
-      positions[index * 3 + 2] ?? 0,
-    ];
-    /*
-     * 定位（按 F / 选中搜索结果）：**只移动并转向这个节点** ✓
-     *
-     * 注意**双击不走到这里**（2026-10-29 用户要求：双击只选中，既不改旋转中心、
-     * 也不放大局部视图 ✗）。
-     *
-     * 用户 2026-10-29 第一轮要求删掉「双击节点把转动中心变成该节点」：
-     * 球心 C 与图谱旋转 S **都不动**（与 `design/knowledgenet-interior-navigation.md`
-     * 的"F 或双击定位 ⇒ 保留球心"一致 ✓）。球心只在「首次进入」与「明确重新整理」时变，
-     * 见 `fitAll()` 的采纳规则 ✓。
-     *
-     * 于是定位只走 `aimAt`：把相机放到目标前方、视线对准它（onCameraChange 照旧 ✓），
-     * 不 `recenterOn`、不改 `centerAdopted / userInteracted`（那会把"定位"误记成
-     * "用户动过球心"，之后收敛取景就不敢再按承诺取景 ✗）。
-     */
-    const distance = clampNum(this.options.edgeLength * 2.6, 40, Math.max(60, this.bounds.radius));
-    const from = { eye: [...this.state.eye] as Vec3, view: this.state.view };
-    this.animateTo(from, this.aimTarget(target, distance), true);
+  command(command: CameraCommand, _index: number | null, positions: Float32Array, count: number): void {
+    // Keep the engine signature but ignore legacy node focus commands.
+    if (command.type === "fitAll") this.fitAll(positions, count, true);
   }
 
   /**
@@ -618,7 +578,6 @@ export class InteriorNavigation {
     this.positions = positions;
     this.positionCount = count;
     const bounds = boundsOf(positions, count);
-    this.bounds = bounds;
     /*
      * 球心更新时机（文档 P2：**不复用 `smooth`**，改用明确原因 ✓）：
      * - 用户还没操作过 且 是首次取景 / 布局收敛 ⇒ 采当前布局中心（进入一个库时的初始球心 ✓）；
@@ -639,7 +598,7 @@ export class InteriorNavigation {
      * 2. **布局收敛后**（`settle`）⇒ 只要用户没动过相机（或这是明确的重新整理），就用**收敛后
      *    的包围盒中心**再采一次 —— 引擎的"初始取景"发生在力导向**还没收敛**时，坐标云随后会
      *    整体偏移；不重采的话转动中心会停在旧云的几何中心，看起来"不在图中心"✗（用户实测）。
-     *    用户拖动/滚轮会关掉引擎的 autoFit，那种情况引擎根本不发这次 settle 取景 ⇒ 不抢视角 ✓。
+     *    用户拖动旋转会关掉引擎的 autoFit，那种情况引擎根本不发这次 settle 取景 ⇒ 不抢视角 ✓。
      * 3. 其余（尤其 `command` 那次立即取景）⇒ 不动球心 ✓。
      */
     const firstTime = !this.centerAdopted
@@ -729,7 +688,7 @@ export class InteriorNavigation {
    * 现在按"节点可能占据的最大平面面积" = **包围球的投影圆** 来定距离：
    * 球在任意旋转下投影都是同一个圆 ⇒ 距离不变、旋转时不缩放、任何角度都不裁切 ✓。
    *
-   * 只在缓存相机恢复 / 布局结算 / 侧栏改宽时调用一次，只调距离，不动球心/朝向 ✓。
+   * 只在缓存相机恢复 / 布局结算 / 侧栏改宽时调用一次，只调机位，不动球心/朝向。
    *
    * **平面模式例外**：不能旋转 ⇒ 球心也要跟着当前图的几何中心走 ✓
    * （布局收敛那次取景读到的是插值中的坐标，最终位置可能差几个世界单位；
@@ -764,18 +723,17 @@ export class InteriorNavigation {
       ? this.flatFitDistance(positions, count) ?? this.rotationSafeDistance(radius)
       : this.rotationSafeDistance(radius);
     if (!(Number.isFinite(distance) && distance > 0)) return false;
-    const offset: Vec3 = [
-      this.state.eye[0] - this.state.center[0],
-      this.state.eye[1] - this.state.center[1],
-      this.state.eye[2] - this.state.center[2],
-    ];
-    const current = Math.hypot(offset[0], offset[1], offset[2]);
-    if (!recentered && current > 0 && Math.abs(distance - current) <= Math.max(0.5, current * 0.005)) return false;
+    // 旧缓存可能停在平移后或某个节点前，即使距离合适，视线也未必穿过球心。
+    // 沿原视线反推机位，可保留图谱的旋转和相机的滚转。
+    const { center, eye, view } = this.state;
+    const offset = rotateVec(view, [0, 0, distance]);
+    const target: Vec3 = [center[0] + offset[0], center[1] + offset[1], center[2] + offset[2]];
+    const shift = Math.hypot(target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]);
+    if (!recentered && shift <= distance * 0.005) return false;
     this.state.radius = radius;
     this.radiusMeasured = true;
-    fitSphere(this.state, radius, distance);
-    /* 平面模式：fitSphere 会沿"当前机位方向"放机位；平面要求严格的正面姿态 ✓ */
     if (this.flat) this.faceFront(this.state, Math.max(1, distance));
+    else this.state.eye = target;
     this.syncCamera();
     this.options.onCameraChange();
     return true;
@@ -853,7 +811,7 @@ export class InteriorNavigation {
   }
 
   /**
-   * 每帧推进定位/取景动画（P 线性插值、Q 球面插值）。
+   * 每帧推进全图取景动画（P 线性插值、Q 球面插值）。
    *
    * **只有这里才把插值结果写进 state**（文档 P2）：命令之后、第一帧之前，
    * 状态必须还停在出发前 —— 否则按下取消动画时会从"终点"开始操作，产生突发移动 ✗，
@@ -881,7 +839,7 @@ export class InteriorNavigation {
   /**
    * 启动一次位姿动画。
    *
-   * @param from - 起点（调用时的实际状态 ✓ —— 连续定位就自然接着上一次的插值位置 ✓）。
+   * @param from - 起点，连续取景时接续上一帧的插值位置。
    * @param to - 终点（在临时副本上算出来的，提交之前不影响 state ✓）。
    * @param smooth - 是否要动画；「减少动态效果」或非 smooth ⇒ 立即提交且不留待执行动画 ✓。
    */
@@ -890,7 +848,7 @@ export class InteriorNavigation {
     to: { eye: Vec3; view: Quat },
     smooth: boolean,
   ): void {
-    const duration = smooth && !this.reducedMotion() ? FOCUS_DURATION_MS : 1;
+    const duration = smooth && !this.reducedMotion() ? FIT_DURATION_MS : 1;
     if (duration <= 1) {
       /* 立即到位：明确同步提交，并把待执行动画清掉 ✓ */
       this.state.eye = [...to.eye] as Vec3;
@@ -911,13 +869,6 @@ export class InteriorNavigation {
     /* 起点不变：这里同步出去的仍是"出发前"的状态 ✓ */
     this.syncCamera();
     this.options.onCameraChange();
-  }
-
-  /** 在**临时副本**上算出"对准目标"的位姿（不碰真实状态 ✓） */
-  private aimTarget(target: Vec3, distance: number): { eye: Vec3; view: Quat } {
-    const draft = this.draftState();
-    aimAt(draft, target, distance);
-    return { eye: [...draft.eye], view: draft.view };
   }
 
   /** 在**临时副本**上算出"适应窗口"的位姿（不碰真实状态 ✓） */
@@ -947,16 +898,6 @@ export class InteriorNavigation {
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
-  /** 在按下的节点深度上反投影一个 CSS 像素，Shift 平移不受图谱大小和窗口高度影响。 */
-  private panUnitAt(x: number, y: number): number {
-    const projected = this.options.getProjected();
-    const index = pickNode(projected, x, y);
-    const depth = (index === null ? undefined : projected[index]?.depth)
-      ?? projectDisplay(this.state, this.viewport, FOV_DEG, this.state.center)?.depth
-      ?? this.eyeDistance();
-    return (2 * depth * Math.tan(FOV_DEG * Math.PI / 360)) / Math.max(1, this.viewport.height);
-  }
-
   private onPointerDown = (event: PointerEvent): void => {
     /* 右键留给节点菜单：这里完全不参与相机 */
     if (event.button !== 0 || event.isPrimary === false || this.pointer !== null || isControl(event)) return;
@@ -969,7 +910,7 @@ export class InteriorNavigation {
      * 必须用**按下那一刻**的指针位置取锚点 —— 等到越过阈值才取的话，
      * 指针已经离开节点几十像素，节点上就抓不到了（实测会退化成球面锚点 ✗）。
      */
-    this.grab = this.flat || event.shiftKey ? null : this.buildGrab(point.x, point.y);
+    this.grab = this.flat ? null : this.buildGrab(point.x, point.y);
     /* 每次按下都从"抓取阶段"开始 ✓（连续阶段只在一次拖动里切一次 ✓） */
     this.dragPhase = "grab";
     this.spinGain = null;
@@ -977,11 +918,8 @@ export class InteriorNavigation {
       id: event.pointerId,
       startX: point.x,
       startY: point.y,
-      lastX: point.x,
-      lastY: point.y,
       moved: false,
       captured: false,
-      panUnit: event.shiftKey ? this.panUnitAt(point.x, point.y) : null,
     };
   };
 
@@ -1007,28 +945,16 @@ export class InteriorNavigation {
           return;
         }
         pointer.captured = true;
-        this.options.element.dataset.dragging = "true";
-        /*
-         * 只有**真的动过相机**才算"用户接管了视角" ✓：
-         * 平面模式的普通拖动不旋转（不该被记成动过相机，否则后续取景/复核会误以为有人在操控 ✗）；
-         * Shift 平移（任何模式）与三维模式的拖动才算 ✓。
-         */
-        if (pointer.panUnit !== null || !this.flat) {
+        // 平面模式也要区分拖动和点击，但不能阻断布局完成后的自动取景。
+        if (!this.flat) {
+          this.options.element.dataset.dragging = "true";
           this.userInteracted = true;
           this.interactedSinceRelayout = true;
         }
       }
-      if (pointer.moved) {
-        /*
-         * 平面模式（节点数 ≤ 3）：**拖动不旋转图谱**（用户 2026-11-11 要求：
-         * "无法用鼠标拖动旋转查看"）；Shift 平移保留 —— 它只动机位、不改朝向 ✓。
-         * 短点击/悬停/右键不受影响（它们走下面的 click 与悬停路径 ✓）。
-         */
-        const cameraMoved = pointer.panUnit !== null || !this.flat;
-        if (cameraMoved) this.options.onUserCameraInput?.();
-        if (pointer.panUnit !== null) {
-          panEye(this.state, point.x - pointer.lastX, point.y - pointer.lastY, pointer.panUnit);
-        } else if (cameraMoved && this.grab !== null) {
+      if (pointer.moved && !this.flat) {
+        this.options.onUserCameraInput?.();
+        if (this.grab !== null) {
           if (this.dragPhase === "grab") {
             /*
              * 第一阶段：**抓取点跟手**（局部投影约束）。
@@ -1066,12 +992,8 @@ export class InteriorNavigation {
            * （用户 2026-10-30："旋转过程中整个节点显示区域缩小和放大，体验不好"）。
            */
         }
-        if (cameraMoved) {
-          this.syncCamera();
-          this.options.onCameraChange();
-        }
-        pointer.lastX = point.x;
-        pointer.lastY = point.y;
+        this.syncCamera();
+        this.options.onCameraChange();
       }
       return;
     }
@@ -1252,13 +1174,7 @@ export class InteriorNavigation {
       this.options.onSelectEdge?.(hit.index);
       return;
     }
-    /*
-     * 双击 = **只选中**（与单击同一个动作），不再"定位/放大局部视图" ✓。
-     *
-     * 用户 2026-10-29 第二轮："点击之后放大局部视图的功能你没动，这个也一块删了" ——
-     * 第一轮已删掉"把球心搬过去"，这一轮把双击触发的相机定位也删掉：
-     * 双击后画面**不缩放、不飞镜头**。按 F 键仍可显式定位（那一次只动相机、不改球心 ✓）。
-     */
+    // 双击沿用单击的选择语义，不触发相机命令。
     this.options.onSelect(hit.kind === "node" ? hit.index : null);
   };
 
@@ -1284,19 +1200,6 @@ export class InteriorNavigation {
     this.hoverEdge = index;
     this.options.onEdgeHover?.(index);
   }
-
-  /* -------------------------------- 键盘 -------------------------------- */
-
-  private onKeyDown = (event: KeyboardEvent): void => {
-    if (event.code !== "KeyF" || event.defaultPrevented || event.repeat || this.pointer !== null) return;
-    if (event.isComposing || event.keyCode === 229 || event.ctrlKey || event.metaKey || event.altKey) return;
-    // 插件挂在 Shadow DOM 中，document.activeElement 在这里通常只会拿到宿主。
-    const root = (this.options.element.getRootNode?.() ?? document) as ShadowRoot | Document;
-    if (root.activeElement !== this.options.element) return;
-    event.preventDefault();
-    this.clearHover();
-    this.options.onLocate();
-  };
 
   private onWindowBlur = (): void => {
     this.cancelPointer();
@@ -1341,7 +1244,6 @@ export class InteriorNavigation {
     element.removeEventListener("pointerleave", this.onPointerLeave);
     element.removeEventListener("dblclick", this.onDoubleClick);
     element.removeEventListener("contextmenu", this.onContextMenu);
-    window.removeEventListener("keydown", this.onKeyDown);
     window.removeEventListener("blur", this.onWindowBlur);
     window.removeEventListener(RELAYOUT_EVENT, this.onRelayoutRequest);
     document.removeEventListener("visibilitychange", this.onVisibilityChange);
@@ -1350,5 +1252,3 @@ export class InteriorNavigation {
     this.animation = null;
   }
 }
-
-/* 让"定位"在没有任何姿态变化时也能工作：quatFromAxisAngle 等由 trackball 提供 ✓ */

@@ -142,7 +142,10 @@ export function NodeConversations(props: { nodeId: string; title?: string; targe
       <UiIcon name="chat" size={15} /><CountLabel text={t("nodeChats", { count: rows.length })} count={rows.length} />
     </button>
     {open ? <div className="kn-note-relations-popover">
-      <div className="kn-note-relations-head"><strong>{t("nodeChats", { count: rows.length })}</strong><button type="button" aria-label={t("nodeChatClose")} onClick={() => setOpen(false)}>×</button></div>
+      <div className="kn-note-relations-head">
+        <strong><UiIcon name="chat" size={15} />{t("nodeChats", { count: rows.length })}</strong>
+        <button type="button" aria-label={t("nodeChatClose")} onClick={() => setOpen(false)}><UiIcon name="close" /></button>
+      </div>
       {loading ? <div className="kn-editor-dim">{t("nodeChatLoading")}</div> : rows.length ? rows.map(({ item, archived }) => <button className="kn-note-relation-item" type="button" key={item.sessionId} disabled={busy || archived} title={archived ? t("nodeChatArchivedHint") : undefined} onClick={() => { try { props.onOpen(item.sessionId); setOpen(false); } catch (e) { setError(e instanceof Error ? e.message : t("nodeChatFailed")); } }}><span>{nodeConversations.title(item.sessionId)}</span><small>{new Date(item.createdAt).toLocaleString()}{archived ? ` · ${t("nodeChatArchived")}` : ""}</small></button>) : <div className="kn-editor-dim">{t("nodeChatEmpty")}</div>}
       {error || listError ? <div className="kn-editor-error" role="alert">{error || listError}</div> : null}
       <div className="kn-node-chat-hint">{t("nodeChatHint")}</div>

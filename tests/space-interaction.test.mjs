@@ -44,7 +44,7 @@ function setup(t) {
     hasPointerCapture(id) { return capture === id; },
     releasePointerCapture() { capture = null; },
   };
-  const calls = { projections: 0, locate: 0, camera: 0, hover: [], edge: [], select: [], menus: 0 };
+  const calls = { projections: 0, camera: 0, hover: [], edge: [], select: [], menus: 0 };
   const nodes = [[-100, 0, 0], [100, 0, 0]];
   const project = (point) => projectPoint(point, navigation.basis(), viewport, 50);
   const navigation = new InteriorNavigation({
@@ -58,7 +58,6 @@ function setup(t) {
     getEdges: () => edges,
     onHover(index) { calls.hover.push(index); },
     onEdgeHover(index) { calls.edge.push(index); },
-    onLocate() { calls.locate++; },
     onCameraChange() { calls.camera++; },
     onSelect(index) { calls.select.push(index); },
     onContextMenu() { calls.menus++; },
@@ -77,19 +76,21 @@ function setup(t) {
   return { element, navigation, nodes, project, frames, paint, calls, root };
 }
 
-test("空间视图在 Shadow DOM 中仅对聚焦画布的单次 F 响应", (t) => {
-  const { element, root, calls } = setup(t);
+test("空间视图无论是否聚焦都不再拦截 F 或改变视角", (t) => {
+  const { element, root, calls, navigation } = setup(t);
+  const before = navigation.interiorSnapshot();
+  const key = { code: "KeyF", key: "f", preventDefault() { assert.fail("F 要留给宿主"); } };
   element.focus();
+  element.emit("keydown", key);
+  window.emit("keydown", key);
   for (const modifier of ["repeat", "isComposing", "defaultPrevented", "ctrlKey", "altKey", "metaKey"]) {
-    window.emit("keydown", { code: "KeyF", [modifier]: true });
+    window.emit("keydown", { ...key, [modifier]: true });
   }
-  window.emit("keydown", { code: "KeyF", keyCode: 229 });
-  assert.equal(calls.locate, 0);
-  window.emit("keydown", { code: "KeyF" });
-  assert.equal(calls.locate, 1);
+  window.emit("keydown", { ...key, keyCode: 229 });
   root.activeElement = { tagName: "INPUT" };
-  window.emit("keydown", { code: "KeyF" });
-  assert.equal(calls.locate, 1);
+  window.emit("keydown", key);
+  assert.equal(calls.camera, 0);
+  assert.deepEqual(navigation.interiorSnapshot(), before);
 });
 
 test("画布上的按钮保留焦点，点击或右击图标不会误选或打开画布菜单", (t) => {
@@ -132,9 +133,10 @@ test("悬停每帧只测末点，拖动、移出与销毁都取消旧提示；�
   assert.equal(frames.size, 0);
 });
 
-test("Shift 平移对不同深度的节点等像素跟手，阈值前的小位移不丢失", (t) => {
-  const { element, nodes, project } = setup(t);
-  for (const depth of [700, -250]) {
+for (const depth of [700, -250]) {
+  test(`Shift 拖动深度 ${depth} 的节点时仍抓取旋转，阈值前的小位移不丢失`, (t) => {
+    const { element, nodes, project, navigation } = setup(t);
+    const before = navigation.interiorSnapshot();
     nodes[0] = [0, 0, depth];
     const { x, y } = project(nodes[0]);
     element.emit("pointerdown", { clientX: x, clientY: y, shiftKey: true });
@@ -143,10 +145,14 @@ test("Shift 平移对不同深度的节点等像素跟手，阈值前的小位�
     element.emit("pointermove", { clientX: x + 12, clientY: y - 10 });
     element.emit("pointermove", { clientX: x + 32, clientY: y + 20 });
     const actual = project(nodes[0]);
-    assert.ok(Math.abs(actual.x - x - 32) < 0.001 && Math.abs(actual.y - y - 20) < 0.001);
+    assert.ok(Math.abs(actual.x - x - 32) < 1.5 && Math.abs(actual.y - y - 20) < 1.5);
     element.emit("pointerup", { clientX: x + 32, clientY: y + 20 });
-  }
-});
+    const after = navigation.interiorSnapshot();
+    assert.deepEqual(after.eye, before.eye);
+    assert.deepEqual(after.view, before.view);
+    assert.notDeepEqual(after.scene, before.scene);
+  });
+}
 
 test("多指互不抢占，失焦、取消和中途失去捕获都能结束拖动", (t) => {
   const { element, calls, navigation } = setup(t);

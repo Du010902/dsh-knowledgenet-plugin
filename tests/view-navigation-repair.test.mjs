@@ -324,58 +324,18 @@ describe("P2 重新整理：球心与半径按新布局重采", () => {
     assert.ok(Math.abs(carried.radius - 100) < 1e-6, `半径应是 100，实际 ${carried.radius}`);
   });
 
-  it("**定位命令**（F / 搜索聚焦）：相机飞过去并看向它，但**转动中心与图谱旋转都不变** ✓", () => {
-    /*
-     * 2026-10-29 用户两轮要求：① 双击不再把旋转中心搬过去；② 双击的"放大局部视图"也删掉。
-     * 所以**双击已经不走这条命令**（只选中，见 `interior-controller.test.mjs`）；
-     * 这里钉的是 F 键 / 搜索聚焦仍在用的 `focusNode` 命令：
-     * 只移动并转向节点，保留球心 C 与图谱旋转 S ✓；
-     * 球心只在「首次进入」与「明确重新整理」时变（见上一组用例 ✓）。
-     */
-    const { navigation } = makeNavigation();
+  it("旧版节点定位命令不再改变机位、转动中心、旋转角度或后续自动取景", () => {
+    const { navigation, calls } = makeNavigation();
     const layout = positionsOf([[0, 0, 0], [100, 0, 0]]);
     navigation.fitAll(layout, 2, false, "initial");
-    assert.ok(Math.abs(navigation.camera.knInterior.center[0] - 50) < 1e-6, "前置：初次取景采了布局中心 ✓");
-    /* 让取景距离可预测：包围半径 300 ⇒ clamp(40×2.6, 40, max(60,300)) = 104 ✓ */
-    navigation.setFrameContext(
-      { center: [50, 0, 0], radius: 300, min: [0, 0, 0], max: [100, 0, 0] },
-      { width: 800, height: 600 },
-      layout,
-      2,
-    );
-    const centerBefore = [...navigation.camera.knInterior.center];
-    const sceneBefore = [...navigation.camera.knInterior.scene];
-    const radiusBefore = navigation.camera.knInterior.radius;
-
-    navigation.command({ type: "focusNode", nodeId: "n1", source: "toolbar" }, 1, layout, 2);
-
-    /* ① 转动中心**不许**被搬到被定位的节点上 ✗ */
-    assert.deepEqual(
-      navigation.camera.knInterior.center,
-      centerBefore,
-      "定位命令不许把转动中心搬过去 ✗",
-    );
-    /* ② 图谱旋转不动 ✓ */
-    assert.deepEqual(navigation.camera.knInterior.scene, sceneBefore, "定位不改图谱旋转 ✓");
-    /* ③ 操作半径仍以原球心量（球心没变，半径也不该被重算）✓ */
-    assert.equal(navigation.camera.knInterior.radius, radiusBefore, "半径不因定位重算 ✓");
-
-    /* ④ 相机仍然飞过去并看向它（动画走完 ⇒ 停在节点前方 104 处 ✓） */
-    navigation.update(performance.now() + 5000);
-    const display = displayBasisOf(navigation);
-    const eye = display.position;
-    const distance = Math.hypot(eye[0] - 100, eye[1], eye[2]);
-    assert.ok(Math.abs(distance - 104) < 1.5, `应停在节点前方 104，实际 ${distance.toFixed(2)}`);
-    const toNode = [100 - eye[0], -eye[1], -eye[2]];
-    const length = Math.hypot(...toNode);
-    const facing = (toNode[0] * display.forward[0] + toNode[1] * display.forward[1] + toNode[2] * display.forward[2]) / length;
-    assert.ok(facing > 0.999, `视线应当正对节点，实际 cos=${facing.toFixed(4)}`);
-
-    /* ⑤ 再定位同一节点：中心仍然不动 ✓ */
-    navigation.command({ type: "focusNode", nodeId: "n1", source: "toolbar" }, 1, layout, 2);
-    assert.deepEqual(navigation.camera.knInterior.center, centerBefore, "再次定位也不许改中心 ✗");
-
-    /* ⑥ 之后布局收敛（settle）⇒ 球心校准到**新的几何中心** ✓（2026-10-30 用户要求中心在图中心） */
+    const before = structuredClone(navigation.interiorSnapshot());
+    const changes = calls.camera;
+    for (let seq = 1; seq <= 2; seq++) {
+      navigation.command({ seq, type: "focusNode", nodeId: "n1", source: "toolbar" }, 1, layout, 2);
+      assert.equal(navigation.update(performance.now() + 5000), false);
+      assert.deepEqual(navigation.interiorSnapshot(), before);
+    }
+    assert.equal(calls.camera, changes);
     navigation.fitAll(positionsOf([[400, 0, 0], [500, 0, 0]]), 2, true, "settle");
     assert.ok(
       Math.abs(navigation.camera.knInterior.center[0] - 450) < 1e-6,
@@ -464,13 +424,18 @@ describe("P2 重新整理：球心与半径按新布局重采", () => {
 
 /* ======================= P2：动画终点提前提交 ======================= */
 
-describe("P2 定位动画：命令之后、首帧之前状态仍在出发点", () => {
-  const focusCommand = { seq: 1, type: "focusNode", nodeId: "n0", source: "toolbar" };
+describe("全图取景动画在第一帧之前保持出发点", () => {
+  const fit = nav => nav.command({ seq: 1, type: "fitAll", source: "toolbar" }, null,
+    positionsOf([[-100, 0, 0], [100, 0, 0]]), 2);
+  const focal = VIEWPORT.height / 2 / Math.tan(FOV * Math.PI / 360);
+  const radiusPx = (VIEWPORT.height - 128) * 0.86 / 2;
+  const targetZ = 100 * Math.hypot(1, focal / radiusPx);
+  const distanceToEnd = ([x, y, z]) => Math.hypot(x, y, z - targetZ);
 
   it("正常动画模式：命令后状态不动，update() 才推进，收尾落在目标", () => {
     const { navigation } = makeNavigation({ reducedMotion: false });
     const start = [...navigation.basis().position];
-    navigation.command(focusCommand, 0, positionsOf([[500, 0, 0]]), 1);
+    fit(navigation);
     const afterCommand = [...navigation.basis().position];
     for (let i = 0; i < 3; i += 1) {
       assert.ok(Math.abs(afterCommand[i] - start[i]) < 1e-6, `命令后必须还停在出发点（分量 ${i}）`);
@@ -479,18 +444,17 @@ describe("P2 定位动画：命令之后、首帧之前状态仍在出发点", (
     assert.equal(navigation.update(now + 300), true, "动画中");
     navigation.update(now + 5000);
     const end = [...displayBasisOf(navigation).position];
-    /* 目标 (500,0,0)：停在它前方 clamp(40×2.6,40,max(60,300)) = 104 处 ⇒ (500,0,104) ✓ */
-    assert.ok(Math.hypot(end[0] - 500, end[1], end[2] - 104) < 1.5, `最终应停在目标前方，实际 ${end}`);
+    assert.ok(distanceToEnd(end) < 1.5, `应显示整个包围球，实际 ${end}`);
   });
 
   it("命令后立刻按下鼠标取消动画 ⇒ 不会从终点开始", () => {
     const { navigation, element } = makeNavigation({ reducedMotion: false });
     const start = [...displayBasisOf(navigation).position];
-    navigation.command(focusCommand, 0, positionsOf([[500, 0, 0]]), 1);
+    fit(navigation);
     /* 按下即取消进行中的动画（与拖动同一语义），状态必须仍停在出发前 ✓ */
     element.emit("pointerdown", { button: 0, pointerId: 1, clientX: 400, clientY: 300, shiftKey: false });
     const after = [...displayBasisOf(navigation).position];
-    const toTarget = Math.hypot(after[0] - 500, after[1], after[2] - 104);
+    const toTarget = distanceToEnd(after);
     const moved = Math.hypot(after[0] - start[0], after[1] - start[1], after[2] - start[2]);
     assert.ok(toTarget > 300, `旧实现会从终点附近开始（离目标很近），实际距离 ${toTarget.toFixed(1)}`);
     assert.ok(moved < 1e-9, `按下只取消动画、不该挪相机，实际位移 ${moved.toFixed(1)}`);
@@ -498,9 +462,9 @@ describe("P2 定位动画：命令之后、首帧之前状态仍在出发点", (
 
   it("减少动态效果 ⇒ 立即同步到位且不留待执行动画", () => {
     const { navigation } = makeNavigation({ reducedMotion: true });
-    navigation.command(focusCommand, 0, positionsOf([[500, 0, 0]]), 1);
+    fit(navigation);
     const end = [...displayBasisOf(navigation).position];
-    assert.ok(Math.hypot(end[0] - 500, end[1], end[2] - 104) < 1.5, `应立即到位，实际 ${end}`);
+    assert.ok(distanceToEnd(end) < 1.5, `应立即到位，实际 ${end}`);
     assert.equal(navigation.update(performance.now() + 100), false, "不该还有动画在跑");
   });
 });
@@ -569,11 +533,12 @@ describe("开发备注：对外姿态与基向量一致", () => {
     }
   });
 
-  it("画布提示语：双击已不定位 ⇒ 只教「F 定位选中节点」✓", () => {
-    /* vendor 的 GraphUniverse 逐字节冻结，提示语走 build.mjs 补丁 ✓ */
-    assert.ok(bundle.includes("F 定位选中节点"), "提示语要保留 F 定位");
+  it("画布提示语和控制器都不保留手动定位或平移入口", () => {
+    assert.equal(bundle.includes("F 定位选中节点"), false);
+    assert.equal(bundle.includes("按 F 返回"), false);
+    assert.equal(bundle.includes("Shift 加左键拖动平移"), false);
     assert.equal(bundle.includes("双击或 F"), false, "双击已不再定位，提示语不能再写「双击或」✗");
-    assert.equal(controllerSource.includes("if (node !== null) this.options.onLocate();"), false, "双击命中节点后不许再触发定位 ✗");
+    assert.doesNotMatch(controllerSource, /onLocate|KeyF|\.shiftKey|panEye/);
   });
 });
 
@@ -646,7 +611,6 @@ function makeNavigation(options = {}) {
     onSelectEdge: () => {},
     onEdgeHover: () => {},
     onContextMenu: () => {},
-    onLocate: () => {},
     onCameraChange: () => { calls.camera += 1; },
     onUserCameraInput: () => { calls.user += 1; },
   });
@@ -781,6 +745,34 @@ describe("旋转安全取景：包围球占 80%–90%，旋转时距离不变 �
     assertSafeDistance(navigation, layout, count, "缓存相机恢复");
     assertNoClip(navigation, layout, count, "缓存相机恢复");
   });
+
+  for (const mode of ["旧版平移后距离恰好相同", "旧版聚焦后机位过近"]) {
+    it(mode + "：缓存恢复时重新居中，保留旋转、滚转和冻结标记", () => {
+      const layout = sphereCloud(200, 48);
+      const count = layout.length / 3;
+      const center = [0, 0, 0];
+      const radius = radiusAbout(layout, count, center);
+      const distance = expectedSafeDistance(radius);
+      const eye = mode.startsWith("旧版平移") ? [distance, 0, 0] : [60, 40, 50];
+      const scene = [0, Math.sin(0.36), 0, Math.cos(0.36)];
+      const view = [0, 0, Math.sin(0.17), Math.cos(0.17)];
+      const initial = { ...cameraAt(eye), knInterior: { center, eye, view, scene, radius, frozen: true } };
+      const { navigation, calls } = makeNavigation({ initial });
+      navigation.setFrameContext(boundsFor(layout, count), viewport, layout, count);
+      const after = navigation.interiorSnapshot();
+      const projected = projectPoint(center, navigation.basis(), viewport, FOV);
+      assert.ok(projected && Math.abs(projected.x - viewport.width / 2) < 1e-6);
+      assert.ok(Math.abs(projected.y - viewport.height / 2) < 1e-6);
+      assert.deepEqual(after.center, center);
+      assert.deepEqual(after.scene, scene);
+      assert.deepEqual(after.view, view);
+      assert.equal(navigation.camera.knInterior.frozen, true);
+      assert.equal(calls.user, 0);
+      assertSafeDistance(navigation, layout, count, mode);
+      assertNoClip(navigation, layout, count, mode);
+      assert.equal(navigation.ensureCoverage(), false, "已居中时不重复改变机位");
+    });
+  }
 
   it("拖动旋转 76°+：相机距离全程不变（不会一缩一放），节点也不出视图 ✓", () => {
     /* 沿视线方向拉长的链：整条链都在包围球内 ⇒ 任何朝向都不会比球投影更大 ✓ */

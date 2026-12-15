@@ -188,9 +188,8 @@ describe("面板接线：搜索框 → 模糊匹配 → 聚焦（静态守门）
    *
    * 这里钉住"接线"，逻辑本身由上面的行为测试覆盖 ✓。三个容易退化的点：
    * 1. 回车与点箭头必须走**同一条路**（用 `<form onSubmit>`，别各写一份）；
-   * 2. 聚焦 = `setFocusId`（选中）+ **`focusNode` 相机命令**（镜头对上去）——
-   *    上游把"选择"与"定位"严格分开了，只 `setFocusId` 的话镜头不会动 ✗；
-   * 3. 边打字只算提示，**只有回车/点箭头才动镜头**（否则每敲一个字就飞一次 ✗）。
+   * 2. 确认候选仅改变选中节点。
+   * 3. 输入和确认都不改变当前相机。
    */
   it("搜索框形态：和刷新按钮同一行（照浏览器那条工具行）", () => {
     assert.ok(panel.includes('className="kn-search"'), "搜索块用自有类名");
@@ -266,17 +265,13 @@ describe("面板接线：搜索框 → 模糊匹配 → 聚焦（静态守门）
     assert.ok(panel.includes('event.key === "Escape"'), "Esc 要能收起候选");
   });
 
-  it("聚焦 = 选中 + focusNode 相机命令（上游只 setFocus 不会动镜头）", () => {
-    assert.ok(panel.includes("const focusNodeById = useCallback((id: string): void => {"), "要有聚焦函数");
-    assert.ok(panel.includes("setFocusId(id)"), "先选中");
-    assert.ok(
-      panel.includes('type: "focusNode", nodeId: id, source: "toolbar"'),
-      "再发一条 focusNode 相机命令（与双击节点、按 F 同一条路）",
-    );
-    assert.ok(
-      panel.includes("const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>(null)"),
-      "相机命令类型用上游那份（focusNode / fitAll 都在里面），别写窄的",
-    );
+  it("确认搜索只选中节点，保留当前旋转角度", () => {
+    const select = panel.slice(panel.indexOf("const focusSearchResult ="), panel.indexOf("const submitSearch ="));
+    assert.ok(select.includes("setFocusId(hit.node.id)"));
+    assert.ok(select.includes("setIslandId(owner)"));
+    assert.doesNotMatch(select, /setCameraCommand|fitWholeGraph/);
+    assert.doesNotMatch(panel, /type: "focusNode"|pendingFocusRef|locate: true/);
+    assert.match(panel, /type: "fitAll"/, "重排和新建仍保留整体取景");
   });
 
   it("模糊匹配用共用模块；没命中只提示、不动镜头", () => {

@@ -43,6 +43,7 @@ import type { EditorView as ProseMirrorView } from "@milkdown/kit/prose/view";
 import { Fragment, type Node as ProseMirrorNode } from "@milkdown/kit/prose/model";
 import { NodeSelection, TextSelection } from "@milkdown/kit/prose/state";
 import { closeHistory } from "@milkdown/kit/prose/history";
+import { undoInputRule } from "@milkdown/kit/prose/inputrules";
 import { setBlockType, splitBlock } from "@milkdown/kit/prose/commands";
 import { replaceAll } from "@milkdown/kit/utils";
 import { EditorView } from "@codemirror/view";
@@ -52,6 +53,7 @@ import { tags } from "@lezer/highlight";
 
 import { makeTranslator } from "./card-model.ts";
 import { pluginLocaleText } from "./plugin-locale.ts";
+import { structureKeyTransaction } from "./note-structure.ts";
 import { tableMinWidth } from "./table-menu.ts";
 import { MAX_IMAGE_BYTES, contentTypeForImage, imageDisplayUrl, isLibraryRelativeImageSrc, withExplicitImageTitles } from "../shared/note-images.ts";
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
@@ -588,16 +590,17 @@ function selectionInTableCell(state: ProseMirrorView["state"]): boolean {
 function handleEnterNewline(view: ProseMirrorView, event: KeyboardEvent, addRowAfter: () => void): boolean {
   const { state } = view;
   const selection = state.selection;
-  if (parentOfHeading(selection)) {
-    const heading = parentOfHeading(selection)!;
-    event.preventDefault();
+  const heading = parentOfHeading(selection);
+  if (heading) {
     if (heading.content.size === 0) {
+      event.preventDefault();
       setBlockType(state.schema.nodes.paragraph!)(state, view.dispatch);
       return true;
     }
-    if (event.shiftKey) {
-      /* 标题不能软换行 ⇒ Shift+Enter 与 Enter 一致：拆成下一块（保持 Markdown 合法 ✓） */
-      splitBlock(state, view.dispatch);
+    // 列表里的标题换行时只拆标题，保留同一项下的正文和子列表。
+    if (event.shiftKey || selection.$from.node(-1).type.name === "list_item") {
+      if (!splitBlock(state, view.dispatch)) return false;
+      event.preventDefault();
       return true;
     }
     /* 非空标题的普通 Enter 交给上游（标题末尾会起正文段落 ✓） */
@@ -620,68 +623,6 @@ function handleEnterNewline(view: ProseMirrorView, event: KeyboardEvent, addRowA
 function parentOfHeading(selection: ProseMirrorView["state"]["selection"]) {
   const parent = selection.$from.parent;
   return parent.type.name === "heading" ? parent : null;
-}
-
-/**
- * **列表项末尾按 Enter：新项放到子列表之后，不把子列表"挂到"新空项下面** ✓
- * （用户 2026-10-30 反馈：按 Enter 后子列表像消失、再按删除键又出现 ✗）。
- *
- * ProseMirror 默认 `splitListItem` 在"段落 + 子列表"的项末尾会在**子列表之前**插入新项 ⇒
- * 子列表被重新挂到新空项下面；用户继续按 Backspace 删掉空项时，子列表又被搬回来 ✗。
- * 这里改成：新兄弟项插到**整个当前项之后** ⇒ 子列表始终留在原项里，Enter / Backspace 都不会搬动它 ✓。
- *
- * 只处理"光标在 list_item 内段落末尾、且紧跟着一个子列表"这一种情况 ✓；
- * 其它位置（段落中间、无子列表、Shift+Enter 等）返回 false 交给上游 ✓。
- *
- * @param view - ProseMirror 视图。
- * @param event - 键盘事件（Enter、无修饰键）。
- * @returns 是否已处理。
- */
-function listEnterAfterChildren(view: ProseMirrorView, event: KeyboardEvent): boolean {
-  if (event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return false;
-  const selection = view.state.selection;
-  if (!(selection instanceof TextSelection) || !selection.empty) return false;
-  const $from = selection.$from;
-  if ($from.parent.type.name !== "paragraph" || $from.parentOffset !== $from.parent.content.size) return false;
-  let itemDepth = -1;
-  for (let depth = $from.depth - 1; depth >= 0; depth -= 1) {
-    const name = $from.node(depth).type.name;
-    if (name === "list_item") { itemDepth = depth; break; }
-    if (name === "doc") break;
-  }
-  if (itemDepth < 0) return false;
-  const item = $from.node(itemDepth);
-  const paragraphIndex = $from.index(itemDepth);
-  const next = item.maybeChild(paragraphIndex + 1);
-  if (next === null || (next.type.name !== "bullet_list" && next.type.name !== "ordered_list")) return false;
-  const insertPos = $from.after(itemDepth);
-  const paragraphType = $from.parent.type;
-  const newParagraph = paragraphType.createAndFill();
-  if (newParagraph === null) return false;
-  const itemType = item.type;
-  /*
-   * 新项继承原项的 attrs，但**任务列表的勾选状态重置为未勾选** ✓
-   * （copy 原 attrs 却保留 checked=true 会出现"新建任务项直接已完成"✗；
-   *  完全不传 attrs 又会让任务项丢掉 `[ ]` 标记、退化成普通列表 ✗）。
-   */
-  const itemAttrs: Record<string, unknown> = { ...item.attrs };
-  if (typeof itemAttrs.checked === "boolean") itemAttrs.checked = false;
-  let newItem: ProseMirrorNode;
-  try {
-    newItem = itemType.create(itemAttrs, newParagraph);
-  } catch {
-    newItem = itemType.create(null, newParagraph);
-  }
-  const transaction = view.state.tr.insert(insertPos, newItem);
-  const caret = insertPos + 2;
-  try {
-    transaction.setSelection(TextSelection.create(transaction.doc, caret));
-  } catch {
-    transaction.setSelection(TextSelection.near(transaction.doc.resolve(caret)));
-  }
-  event.preventDefault();
-  view.dispatch(transaction.scrollIntoView());
-  return true;
 }
 
 /**
@@ -2093,7 +2034,7 @@ export function MarkdownRichEditor(props: {
             if (onRecordQuestionRef.current !== undefined) {
               builder.addGroup("kn-questions", t("questions")).addItem("record-question", {
                 label: t("questionCapture"),
-                icon: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2m0 3h.01" fill="none" stroke="currentColor" stroke-linecap="round"/></svg>',
+                icon: '<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9" fill="none"/><path d="M9.5 9a2.6 2.6 0 1 1 4 2.5C12.4 12.2 12 12.6 12 14m0 2.8h.01" fill="none"/></svg>',
                 active: () => false,
                 onRun: (ctx) => {
                   const view = ctx.get(editorViewCtx) as ProseMirrorView;
@@ -2109,7 +2050,7 @@ export function MarkdownRichEditor(props: {
             if (onAddPrerequisiteRef.current === undefined) return;
             builder.addGroup("kn-relation", t("relAddFromSelection")).addItem("add-prerequisite", {
               label: t("relAddFromSelection"),
-              icon: '<svg viewBox="0 0 24 24"><path fill="currentColor" d="M13 3h2v6h6v2h-6v6h-2v-6H7v-2h6V3ZM5 19h14v2H5v-2Z"/></svg>',
+              icon: '<svg viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="3" width="18" height="18" rx="4.5" fill="none"/><path d="M12 8v8M8 12h8" fill="none"/></svg>',
               active: () => false,
               onRun: (ctx) => {
                 const view = ctx.get(editorViewCtx) as ProseMirrorView;
@@ -2738,6 +2679,14 @@ export function MarkdownRichEditor(props: {
         && event.shiftKey && !event.altKey && event.key.toLowerCase() === "v"
         ? Date.now() + 1000 : 0;
       const view = viewRef.current;
+      // Some IMEs flag the key before compositionstart reaches ProseMirror.
+      // Keep its keymaps out of the way without cancelling the IME's default.
+      if ((event.key === "Enter" || event.key === "Backspace") && (event.isComposing || event.keyCode === 229)
+        && event.target instanceof Element && view?.dom.contains(event.target)
+        && event.target.closest("input, textarea, select, .cm-editor, [contenteditable='false']") === null) {
+        event.stopPropagation();
+        return;
+      }
       // Handle table navigation before the generic indentation plugin.
       if (view !== null && view.editable && !readOnlyRef.current && !event.defaultPrevented
         && !event.isComposing && event.keyCode !== 229 && event.key === "Tab"
@@ -3154,8 +3103,10 @@ export function MarkdownRichEditor(props: {
            * 带修饰键的 Backspace 不拦 ✓（比如 Ctrl/⌘+Backspace 的删词要保留原生行为 ✓）。
            */
           handleKeyDown: (targetView, event) => {
-            const editable = targetView.editable && !event.isComposing && event.keyCode !== 229;
-            if (editable && !event.defaultPrevented && event.key === "Enter" && !event.altKey) {
+            const editable = targetView.editable && !readOnlyRef.current && !targetView.composing
+              && !event.isComposing && event.keyCode !== 229;
+            const plainBackspace = event.key === "Backspace" && !event.ctrlKey && !event.metaKey && !event.shiftKey;
+            if (editable && !event.defaultPrevented && (event.key === "Enter" || plainBackspace) && !event.altKey) {
               syncTextSelection(targetView);
             }
             if (editable && !event.defaultPrevented && !readOnlyRef.current && event.key === "Enter"
@@ -3164,17 +3115,25 @@ export function MarkdownRichEditor(props: {
               event.preventDefault();
               return true;
             }
+            if (editable && !event.defaultPrevented && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey
+              && (event.key === "Enter" || event.key === "Backspace")) {
+              const transaction = structureKeyTransaction(targetView.state, event.key);
+              if (transaction) {
+                event.preventDefault();
+                if (plainBackspace && undoInputRule(targetView.state, targetView.dispatch)) return true;
+                // Keep rapid edits independently undoable. The list transaction
+                // must stay generic for Milkdown's ordered-label synchronizer.
+                targetView.dispatch(transaction);
+                targetView.dispatch(closeHistory(targetView.state.tr));
+                return true;
+              }
+            }
             /*
              * Enter / Shift+Enter：表格单元格内不逃出表格、空标题不残留 `#`、标题内不插非法软换行
              * （用户 2026-10-30 审核 ✓，见 `handleEnterNewline` ✓）。
              */
-            if (editable && event.key === "Enter"
+            if (editable && !event.defaultPrevented && event.key === "Enter"
               && !event.ctrlKey && !event.metaKey && !event.altKey) {
-              /* 列表项末尾 + 子列表：新项放到子列表之后（不挪动子列表 ✓） */
-              if (listEnterAfterChildren(targetView, event)) {
-                reportRef.current?.("list-enter-after-children");
-                return true;
-              }
               if (handleEnterNewline(targetView, event, () => {
                 /* 最后一格按 Enter：与 Tab 共用同一个 GFM 行命令（保持表头/正文行 schema ✓） */
                 crepe.editor.action((ctx: Ctx) => { ctx.get(commandsCtx).call(addRowAfterCommand.key); });

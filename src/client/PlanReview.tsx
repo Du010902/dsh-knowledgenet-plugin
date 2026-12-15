@@ -18,6 +18,7 @@ import { createPortal } from "react-dom";
 
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
 import { ensurePlanDialogStyle } from "./plan-dialog-css.ts";
+import { UiIcon } from "./PanelDetails.tsx";
 import { deepActiveElement, focusableElements, restorePreviousFocus, trapTabKey } from "./modal-focus.ts";
 import {
   forgetDismissedPlan,
@@ -560,7 +561,9 @@ export function PlanReview(props: PlanReviewProps): ReactNode {
         >
           <div className="kn-pdialog-head">
             <span className="kn-pdialog-title">{copy.pendingTitle}</span>
-            <button type="button" className="kn-pdialog-close" aria-label={copy.close} title={copy.close} disabled={busy !== null} onClick={discard}>×</button>
+            <button type="button" className="kn-pdialog-close" aria-label={copy.close} title={copy.close} disabled={busy !== null} onClick={discard}>
+              <UiIcon name="close" size={17} />
+            </button>
           </div>
           <div className="kn-pdialog-body">
             {pending.map((plan) => {

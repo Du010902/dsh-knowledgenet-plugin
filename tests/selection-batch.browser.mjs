@@ -132,3 +132,82 @@ test("switching conversations while a write is pending stops the remaining batch
   const writes = await page.evaluate(() => window.calls.filter(r => r.kind === "create-node"));
   assert.deepEqual(writes.map(r => r.title), ["矩阵乘法"]);
 });
+
+test("keyboard navigation selects a prerequisite without submitting, even with duplicate long titles", async t => {
+  const {page, dialog, submit} = await batch(t);
+  await page.evaluate(() => {
+    window.respond = req => req.kind === "search-nodes" ? {
+      ok: true, nodes: Array.from({length: 16}, (_, i) =>
+        ({id: String(i), title: "同名知识点".repeat(15), path: "chapter/" + i + ".md"})),
+    } : undefined;
+  });
+  await dialog.getByRole("radio").last().check();
+  const search = dialog.getByRole("searchbox");
+  await search.fill("知识点");
+  const rows = dialog.locator(".kn-pick-row");
+  await rows.last().waitFor();
+  const focused = locator => locator.evaluate(el => el === document.activeElement);
+  await search.evaluate(el => el.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "ArrowDown", bubbles: true, cancelable: true, isComposing: true,
+  })));
+  assert.ok(await focused(search), "IME retains arrow keys");
+  await search.press("ArrowDown");
+  assert.ok(await focused(rows.first()));
+  await page.keyboard.press("ArrowUp");
+  assert.ok(await focused(search));
+  await page.keyboard.press("ArrowUp");
+  assert.ok(await focused(rows.last()));
+  await page.keyboard.press("Home");
+  assert.ok(await focused(rows.first()));
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  assert.equal(await rows.last().getAttribute("aria-pressed"), "true");
+  assert.ok(await submit.isEnabled());
+  assert.equal(await page.evaluate(() => window.calls.filter(c => c.kind === "add-prerequisite").length), 0);
+  assert.ok(await rows.last().evaluate(row => {
+    const label = row.querySelector("small")?.getBoundingClientRect();
+    const rect = row.getBoundingClientRect();
+    return label && label.bottom <= rect.bottom && row.scrollWidth <= row.clientWidth;
+  }));
+});
+
+test("dragged picker stays inside a shrinking viewport when the target area opens", async t => {
+  const {page, dialog, submit} = await batch(t);
+  await dialog.locator(".kn-ms-chip input").first().fill("中文English".repeat(24));
+  const handle = await dialog.locator(".kn-pick-head").boundingBox();
+  const {width, height} = page.viewportSize();
+  await page.mouse.move(handle.x + 20, handle.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(width - 5, height - 5);
+  await page.mouse.up();
+  await dialog.getByRole("radio").last().check();
+  await dialog.getByRole("searchbox").fill("注意力");
+  await dialog.locator(".kn-pick-row").first().waitFor();
+  for (const size of [{width, height}, {width: 320, height: 420}]) {
+    await page.setViewportSize(size);
+    assert.ok(await dialog.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      return box.left >= 7 && box.top >= 7 && box.right <= innerWidth - 7 && box.bottom <= innerHeight - 7;
+    }), "dialog follows both the viewport and its own resized box");
+    assert.ok(await dialog.evaluate(el => [el, ...el.querySelectorAll(".kn-pick-content, .kn-ms-composer, .kn-pick-foot")]
+      .every(item => item.scrollWidth <= item.clientWidth + 1)), "no horizontal scrolling");
+    const footer = await submit.boundingBox();
+    assert.ok(footer.y >= 0 && footer.y + footer.height <= size.height);
+  }
+  assert.ok(await dialog.locator(".kn-pick-content").evaluate(el => el.scrollHeight > el.clientHeight));
+  await dialog.locator(".kn-pick-row").first().click();
+  assert.ok(await submit.isEnabled());
+});
+
+test("keyboard removal keeps focus on the next useful control", async t => {
+  const {page, dialog, submit} = await batch(t);
+  const buttons = dialog.locator(".kn-ms-remove");
+  await buttons.last().focus();
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.querySelectorAll(".kn-ms-remove").length === 1);
+  assert.ok(await buttons.first().evaluate(button => button === document.activeElement));
+  await page.keyboard.press("Space");
+  await dialog.locator(".kn-ms-placeholder").waitFor();
+  assert.ok(await dialog.getByRole("radio").first().evaluate(radio => radio === document.activeElement));
+  assert.equal(await submit.isEnabled(), false);
+});

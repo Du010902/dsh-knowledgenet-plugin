@@ -4,7 +4,7 @@
  * 数学层已由 `interior-navigation.test.mjs` 覆盖；这里验证事件接线与端到端行为：
  * - 拖动 = 抓取点跟手（用控制器给出的 `basis()` 投影复核）✓；
  * - 短点击仍然选中节点、拖动后不误触发选中 ✓；
- * - Shift 拖动 = 平移；右键 = 菜单；取消 = 丢弃抓取 ✓；
+ * - 所有主键拖动都只旋转图谱；右键 = 菜单；取消 = 丢弃抓取 ✓；
  * - dispose 之后不再响应事件 ✓。
  */
 import assert from "node:assert/strict";
@@ -79,7 +79,7 @@ afterEach(() => { globals?.restore(); globals = null; });
 /** 造一个控制器：初始相机在 (0,0,900) 朝 −Z，球心在原点、半径 300 */
 function makeNavigation() {
   const element = makeElement();
-  const calls = { select: [], hover: [], selectEdge: [], edgeHover: [], context: [], locate: 0, camera: 0, user: 0 };
+  const calls = { select: [], hover: [], selectEdge: [], edgeHover: [], context: [], camera: 0, user: 0 };
   const projected = [];
   const navigation = new InteriorNavigation({
     element,
@@ -92,7 +92,6 @@ function makeNavigation() {
     onSelectEdge: (index) => { calls.selectEdge.push(index); },
     onEdgeHover: (index) => { calls.edgeHover.push(index); },
     onContextMenu: (hit) => { calls.context.push(hit); },
-    onLocate: () => { calls.locate += 1; },
     onCameraChange: () => { calls.camera += 1; },
     onUserCameraInput: () => { calls.user += 1; },
   });
@@ -136,14 +135,28 @@ describe("控制器接线：拖动抓取点跟手", () => {
     for (const value of after.position) assert.ok(Number.isFinite(value), "不能出现 NaN");
   });
 
-  it("Shift 拖动 = 平移：相机位置横向移动，朝向不变", () => {
-    const { navigation, element } = makeNavigation();
-    const before = navigation.basis();
-    element.emit("pointerdown", { button: 0, pointerId: 1, clientX: 400, clientY: 300, shiftKey: true });
-    element.emit("pointermove", { pointerId: 1, clientX: 460, clientY: 300 });
-    const after = navigation.basis();
-    assert.notDeepEqual(after.position, before.position, "相机位置应移动");
-    assert.deepEqual(after.right, before.right, "朝向不该变");
+  it("主键拖动只旋转图谱，修饰键在按下和拖动期间都不切换手势", () => {
+    function drag(modifiers) {
+      const { navigation, element, calls } = makeNavigation();
+      const before = navigation.interiorSnapshot();
+      element.emit("pointerdown", { button: 0, pointerId: 1, clientX: 400, clientY: 300, ...modifiers });
+      element.emit("pointermove", { pointerId: 1, clientX: 435, clientY: 320, ...modifiers });
+      element.emit("pointermove", { pointerId: 1, clientX: 460, clientY: 300, shiftKey: !modifiers.shiftKey });
+      element.emit("pointerup", { pointerId: 1, clientX: 460, clientY: 300 });
+      const after = navigation.interiorSnapshot();
+      assert.notDeepEqual(after.scene, before.scene);
+      assert.deepEqual(after.eye, before.eye);
+      assert.deepEqual(after.view, before.view);
+      assert.deepEqual(after.center, before.center);
+      assert.deepEqual(calls.select, []);
+      assert.ok(calls.user > 0);
+      navigation.dispose();
+      return after;
+    }
+    const ordinary = drag({});
+    for (const key of ["shiftKey", "ctrlKey", "metaKey", "altKey"]) {
+      assert.deepEqual(drag({ [key]: true }), ordinary);
+    }
   });
 
   it("短点击节点 ⇒ 仍然选中它（拖动才抑制选中）", () => {
@@ -159,9 +172,11 @@ describe("控制器接线：拖动抓取点跟手", () => {
     const { navigation, element, projected, calls } = makeNavigation();
     const screen = projectWith(navigation, [0, 0, 700]);
     pushNode(projected, 2, screen);
+    const before = navigation.interiorSnapshot();
     element.emit("dblclick", { clientX: screen.x, clientY: screen.y });
     assert.deepEqual(calls.select, [2], "双击要选中该节点");
-    assert.equal(calls.locate, 0, "双击不再触发定位（不缩放、不飞镜头 ✓）");
+    assert.equal(calls.camera, 0);
+    assert.deepEqual(navigation.interiorSnapshot(), before);
   });
 
   it("拖动之后的 pointerup / dblclick 不触发选中", () => {
@@ -187,16 +202,12 @@ describe("控制器接线：拖动抓取点跟手", () => {
 });
 
 describe("控制器接线：生命周期", () => {
-  it("F 键只在画布持有焦点时定位", () => {
-    const { navigation, element, calls } = makeNavigation();
-    const keydown = globals.windowHandlers.get("keydown");
-    assert.equal(typeof keydown, "function", "控制器要监听 window 的 keydown");
-    globalThis.document.activeElement = { tagName: "INPUT" };
-    keydown({ code: "KeyF", preventDefault() {} });
-    assert.equal(calls.locate, 0, "焦点在输入框里时不该飞镜头");
-    globalThis.document.activeElement = element;
-    keydown({ code: "KeyF", preventDefault() {} });
-    assert.equal(calls.locate, 1, "画布持有焦点时 F 才定位");
+  it("导航控制器不接管键盘和滚轮", () => {
+    const { navigation, element } = makeNavigation();
+    for (const event of ["keydown", "keyup", "wheel"]) {
+      assert.equal(globals.windowHandlers.has(event), false);
+      assert.equal(element.has(event), false);
+    }
     navigation.dispose();
   });
 

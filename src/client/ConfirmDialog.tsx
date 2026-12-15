@@ -14,6 +14,7 @@ import { createPortal } from "react-dom";
 import { duplicateTitles, nodeDetail } from "./node-search.ts";
 import { deepActiveElement, focusableElements, restorePreviousFocus } from "./modal-focus.ts";
 import { ensureModalStyle } from "./modal-style.ts";
+import { UiIcon } from "./PanelDetails.tsx";
 
 export interface ConfirmDialogProps {
   title: string;
@@ -197,10 +198,13 @@ export function CandidateDialog({ candidates, copy, onReuse, onCreate, onCancel 
       {candidates.map((candidate, index) => (
         <button type="button" className="kn-candidate" key={candidate.id ?? index}
           aria-pressed={selected === index} onClick={() => setSelected(index)}>
-          <span>{candidate.title}</span>
-          {duplicates.has(candidate.title) && candidate.id
-            ? <small>{nodeDetail({ ...candidate, id: candidate.id })}</small> : null}
-          <span aria-hidden="true">{selected === index ? "✓" : ""}</span>
+          <UiIcon name="note" size={15} />
+          <span className="kn-candidate-copy">
+            <bdi>{candidate.title}</bdi>
+            {duplicates.has(candidate.title) && candidate.id
+              ? <small>{nodeDetail({ ...candidate, id: candidate.id })}</small> : null}
+          </span>
+          <UiIcon name="check" />
         </button>
       ))}
     </div>

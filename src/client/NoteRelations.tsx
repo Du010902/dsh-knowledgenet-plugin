@@ -186,7 +186,12 @@ export function NoteRelations(props: {
      * 关闭/成功后清空 ✓，不会把上一次请求的原文带到下一次 ✓。
      */}
     {mode ? <div className="kn-note-relations-popover">
-      <div className="kn-note-relations-head"><strong>{mode === "add" ? t("relAddTitle") : mode === "pre" ? t("relPreTitle") : t("relDependTitle")}</strong><button type="button" onClick={() => { setMode(null); setSnippet(""); }} aria-label={t("relClose")}>×</button></div>
+      <div className="kn-note-relations-head">
+        <strong><UiIcon name={mode === "depend" ? "depend" : "pre"} size={16} />
+          {mode === "add" ? t("relAddTitle") : mode === "pre" ? t("relPreTitle") : t("relDependTitle")}
+        </strong>
+        <button type="button" onClick={() => { setMode(null); setSnippet(""); }} aria-label={t("relClose")}><UiIcon name="close" /></button>
+      </div>
       {mode === "add" ? <>
         {/*
          * **回车 = 点「新建「x」并设为前置」** ✓（用户实测：输入名字后按 Enter 毫无反应 ✗）。
@@ -243,6 +248,7 @@ export function NoteRelations(props: {
               * 标签是**装饰性**的 ✓（`aria-hidden`）⇒ 按钮的无障碍名字仍然只有节点标题 ✓
               * （读屏听到"打开「克隆」"就够 ✓；理解状态另有编辑器头部那个真正的按钮承担 ✓）。
               */}
+            <UiIcon name="note" size={15} />
             <span className="kn-related-title">{n!.title}{duplicates.has(n.title) ? <small>{nodeDetail(n)}</small> : null}</span>
             {props.understanding?.[n!.id] === true ? <span className="kn-note-relation-understood" aria-hidden="true"><span className="kn-note-relation-understood-dot" />{t("understood")}</span> : null}
           </button>

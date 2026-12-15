@@ -868,9 +868,3 @@ export function fitSphere(state: InteriorState, radius: number, distance: number
   state.eye = add(state.center, scale(direction, Math.max(distance, radius * 1.05)));
   state.view = quatLookAt(normalize(sub(state.center, state.eye)));
 }
-
-/** Shift 平移：只改相机位置（右/上方向），朝向与 C/S 不变 ✓ */
-export function panEye(state: InteriorState, dx: number, dy: number, unitScale: number): void {
-  const basis = displayBasis(state);
-  state.eye = add(state.eye, add(scale(basis.right, -dx * unitScale), scale(basis.up, dy * unitScale)));
-}

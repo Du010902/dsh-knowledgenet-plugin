@@ -94,6 +94,25 @@ async function showToolbar(page) {
   const toolbar = page.locator(".milkdown-toolbar[data-show='true']");
   await toolbar.waitFor({ timeout: 8000 });
   await page.waitForTimeout(220);
+  // 测量实际图案。只看 SVG 元素的外框无法发现加号在 viewBox 中偏移。
+  const offsets = await toolbar.evaluate(bar => {
+    const result = [];
+    for (const action of ["record-question", "add-prerequisite"]) {
+      const button = bar.querySelector('[data-toolbar-item="' + action + '"]');
+      const rect = button.getBoundingClientRect();
+      const svg = button.querySelector("svg");
+      const marks = action === "add-prerequisite" ? [svg, svg.querySelector("path")] : [svg];
+      for (const mark of marks) {
+        const box = mark.getBBox();
+        const center = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(mark.getScreenCTM());
+        result.push({ action, x: center.x - rect.left - rect.width / 2, y: center.y - rect.top - rect.height / 2 });
+      }
+    }
+    return result;
+  });
+  for (const offset of offsets) {
+    assert.ok(Math.abs(offset.x) < 0.25 && Math.abs(offset.y) < 0.25, "笔记操作图标偏离按钮中心 " + JSON.stringify(offset));
+  }
   return toolbar;
 }
 
@@ -221,6 +240,8 @@ test("320px editor keeps nested lists, wide tables and diagrams within the note"
   const metrics = await page.locator(".kn-editor-body").evaluate(body => {
     const rect = selector => body.querySelector(selector).getBoundingClientRect();
     const strip = body.querySelector(".table-wrapper");
+    const frame = getComputedStyle(strip);
+    const header = strip.querySelector("th");
     const nested = body.querySelector("ul ul");
     const quote = body.querySelector("blockquote > p");
     return {
@@ -232,6 +253,10 @@ test("320px editor keeps nested lists, wide tables and diagrams within the note"
       codeRight: rect("ul ul ul ul code").right,
       bodyRight: body.getBoundingClientRect().right,
       tableOverflow: strip.scrollWidth - strip.clientWidth,
+      frame: [frame.borderTop, frame.borderRight, frame.borderBottom, frame.borderLeft],
+      divider: getComputedStyle(header).borderRight,
+      radius: parseFloat(frame.borderRadius),
+      headerInset: header.getBoundingClientRect().top - strip.getBoundingClientRect().top,
       diagramGap: rect(".kn-mermaid svg").top - rect(".kn-mermaid-actions").bottom,
     };
   });
@@ -242,7 +267,30 @@ test("320px editor keeps nested lists, wide tables and diagrams within the note"
   assert.ok(metrics.numberGap >= 2, "编号不能与正文重叠");
   assert.ok(metrics.codeRight <= metrics.bodyRight, "多层列表内的长行内代码需要折行");
   assert.ok(metrics.tableOverflow > 0, "超宽表格应在自身容器中滚动");
+  assert.ok(metrics.radius > 0 && metrics.divider.startsWith("1px solid"), "表格保留圆角及 1px 内部分隔线");
+  assert.deepEqual(metrics.frame, Array(4).fill(metrics.divider), "表格外框和内部线条的粗细及颜色要一致");
+  assert.equal(metrics.headerInset, 1, "表头不能盖住圆角或叠加第二层边框");
   assert.ok(metrics.diagramGap >= 0, "复制与下载控件不能遮住图形");
+  const language = page.locator(".language-button:visible").first();
+  await language.evaluate(el => el.scrollIntoView({ block: "center" }));
+  await language.click();
+  const picker = page.locator(".language-picker:visible");
+  await picker.locator(".search-input").fill("typ");
+  await picker.locator(".language-list-item").filter({ hasText: /TypeScript/i }).first().waitFor();
+  const popup = await picker.evaluate(el => {
+    const field = el.querySelector(".search-input");
+    const list = getComputedStyle(el.querySelector(".language-list"));
+    const rect = el.getBoundingClientRect();
+    const bounds = el.closest(".kn-editor-body").getBoundingClientRect();
+    return {
+      fits: rect.left >= bounds.left && rect.right <= bounds.right,
+      inputBorder: getComputedStyle(field).borderWidth,
+      listMargins: [list.marginTop, list.marginBottom],
+    };
+  });
+  assert.ok(popup.fits, "窄屏搜索语言时菜单留在正文视口内");
+  assert.equal(popup.inputBorder, "0px", "搜索框和输入区域共用一圈焦点边框");
+  assert.deepEqual(popup.listMargins, ["0px", "0px"], "菜单不使用正文的列表段距");
   assert.deepEqual(errors, []);
 });
 

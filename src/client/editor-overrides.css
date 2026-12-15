@@ -133,10 +133,15 @@
   max-width: 100%;
   overflow-x: auto;
   overscroll-behavior-inline: contain;
+  box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 8px;
-  /* 保留折叠边线，滚到表格中间时仍能看清左右边界。 */
-  outline: 1px solid var(--dsw-alias-border-l2);
-  outline-offset: -1px;
+}
+
+/* 外框由滚动容器一次画完。折叠边框中 hidden 优先于单元格的实线，
+   仅抑制表格最外沿的重复描边，保留内部分隔线和圆角处连续的 1px 边框。 */
+.kn-root .kn-editor-rich .milkdown .table-wrapper table {
+  border-style: hidden;
 }
 
 /* 单元格留出**文字**空间 ✓（这一条同时是"列宽下限"✓：列多到撑不下就转成横滚 ✓） */
@@ -542,6 +547,8 @@
  */
 .kn-root .kn-editor-rich .milkdown .language-picker .list-wrapper {
   width: 220px;
+  max-width: calc(100cqw - 64px);
+  padding: 6px 0;
   max-height: 260px;
   overflow: hidden;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -554,24 +561,71 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  background: var(--dsw-alias-bg-overlay);
+  margin: 1px 7px 6px;
+  gap: 6px;
+  padding: 5px 8px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 7px;
+  background: var(--surface);
+  outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+/* 图标和输入框共用焦点边框，避免输入框里再出现一圈蓝线。 */
+.kn-root .kn-editor-rich .milkdown .language-picker .search-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.kn-root .kn-editor-rich .milkdown .language-picker .search-box .search-icon {
+  display: flex;
+  flex: none;
+  color: var(--secondary);
+}
+
+.kn-root .kn-editor-rich .milkdown .language-picker .search-icon svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.8;
 }
 
 .kn-root .kn-editor-rich .milkdown .language-picker .search-input {
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 6px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  color: var(--text);
   background: transparent;
+  font-size: 13px;
 }
 
-/* 聚焦用主题色细边 ✓（截图里那个粗黑搜索框就是因为没主题化 ✓） */
 .kn-root .kn-editor-rich .milkdown .language-picker .search-input:focus {
-  border-color: var(--dsw-alias-brand-primary);
   outline: none;
 }
 
 .kn-root .kn-editor-rich .milkdown .language-picker .language-list {
-  max-height: 210px;
+  /* 这是工具菜单里的 ul，不继承笔记列表的段前段后留白。 */
+  margin: 0;
+  height: auto;
+  max-height: min(180px, 32vh);
   overflow: auto;
+}
+
+.kn-root .kn-editor-rich .milkdown .language-picker .language-list-item {
+  margin: 0 5px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 22px;
+}
+
+.kn-root .kn-editor-rich .milkdown .language-picker .language-list-item:not(.no-result):is(:hover, :focus-visible) {
+  color: var(--accent-text);
+  background: var(--accent-faint);
 }
 
 /* ------------------- ⑨ 代码块 / 公式块：统一容器外观与工具条 ------------------- */
@@ -894,20 +948,18 @@
   color: var(--text);
   background: var(--crepe-color-hover);
 }
+.kn-root .kn-editor-rich .milkdown .milkdown-code-block .tools .language-button .expand-icon svg {
+  color: currentColor;
+  stroke-width: 2;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-code-block .tools .language-button[data-expanded="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
 .kn-root .kn-editor-rich .milkdown .milkdown-code-block .tools .tools-button-group > button svg { width: 14px; height: 14px; fill: currentColor; }
 .kn-root .kn-editor-rich .milkdown .milkdown-code-block .codemirror-host { padding: 6px 8px; }
 .kn-root .kn-editor-rich .milkdown .milkdown-code-block .cm-editor { border-radius: 0 0 8px 8px; }
 .kn-root .kn-editor-rich .milkdown .milkdown-code-block .cm-scroller { font-size: 13px; }
-.kn-root .kn-editor-rich .milkdown .milkdown-code-block .list-wrapper {
-  width: min(240px, calc(100cqw - 64px));
-  padding: 8px 0;
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-overlay);
-}
-.kn-root .kn-editor-rich .milkdown .milkdown-code-block .language-list { height: auto; max-height: 200px; }
-.kn-root .kn-editor-rich .milkdown .milkdown-code-block .language-list-item { padding: 5px 12px; font-size: 12px; font-weight: 400; }
-.kn-root .kn-editor-rich .milkdown .milkdown-code-block .search-box { margin: 0 8px 6px; outline: 1px solid var(--dsw-alias-border-l2); }
 
 /* Formula results remain part of the document; source is a quiet local editing surface. */
 .kn-root .kn-editor-rich .milkdown .milkdown-code-block:is(:has(.cm-content[data-language="stex" i]), :has(.preview .katex-display)) {
@@ -1147,6 +1199,14 @@
   border-color: var(--accent);
 }
 
+/* 浮层靠近边缘时也留出间隙，外层参与定位，内层绘制面板。 */
+.kn-root .kn-editor-rich .milkdown :is(.milkdown-link-preview, .milkdown-link-edit, .milkdown-latex-inline-edit) {
+  box-sizing: border-box;
+  padding: 0 6px;
+  background: transparent;
+  box-shadow: none;
+}
+
 /* 给长链接留出可收缩的文字列，保持编辑和取消按钮原有的点击区域。 */
 .kn-root .kn-editor-rich .milkdown .milkdown-link-preview > .link-preview,
 .kn-root .kn-editor-rich .milkdown .milkdown-link-edit > .link-edit {
@@ -1160,6 +1220,10 @@
   border-radius: 10px;
   background: var(--surface);
   box-shadow: var(--shadow-soft);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-link-edit > .link-edit:focus-within,
+.kn-root .kn-editor-rich .milkdown .milkdown-latex-inline-edit .container:focus-within {
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--border));
 }
 .kn-root .kn-editor-rich .milkdown .milkdown-link-preview .link-display,
 .kn-root .kn-editor-rich .milkdown .milkdown-link-edit .input-area {
@@ -1220,18 +1284,16 @@
  * 修法：把确认按钮改成**正常的文字按钮**（自适应宽度、不换行、主题色 + 细边 + 悬停反馈 ✓），
  * 浮窗本体也换成主题底 / 细边 / 更清楚的圆角与阴影 ✓；公式输入区补一点内边距与字号 ✓。
  */
-.kn-root .kn-editor-rich .milkdown .milkdown-latex-inline-edit {
+.kn-root .kn-editor-rich .milkdown .milkdown-latex-inline-edit .container {
   box-sizing: border-box;
   padding: 6px 8px 6px 10px;
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 10px;
   background: var(--dsw-alias-bg-overlay);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 14%);
-}
-.kn-root .kn-editor-rich .milkdown .milkdown-latex-inline-edit .container {
+  box-shadow: var(--shadow-soft);
   gap: 8px;
   align-items: center;
-  max-width: calc(100cqw - 56px);
+  max-width: calc(100cqw - 40px);
 }
 .kn-root .kn-editor-rich .milkdown .milkdown-latex-inline-edit .container button {
   box-sizing: border-box;
@@ -1243,18 +1305,20 @@
   height: 26px;
   margin: 0;
   padding: 0 10px;
-  border: 1px solid var(--dsw-alias-border-l2);
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: var(--dsw-alias-bg-layer-1);
-  color: var(--dsw-alias-label-primary);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font: inherit;
   font-size: 12px;
+  font-weight: 500;
   line-height: 1;
   white-space: nowrap;
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
 .kn-root .kn-editor-rich .milkdown .milkdown-latex-inline-edit .container button:hover {
-  background: var(--dsw-alias-bg-layer-2);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 .kn-root .kn-editor-rich .milkdown .milkdown-latex-inline-edit .container button:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
@@ -1696,11 +1760,13 @@
   margin: 0 1px;
   padding: 4px;
   border-radius: 6px;
+  line-height: 1;
   color: var(--dsw-alias-label-secondary);
   transition: background-color 120ms ease, color 120ms ease, transform 100ms ease;
 }
 
 .kn-root .kn-editor-rich .milkdown .milkdown-toolbar .toolbar-item svg {
+  display: block;
   width: 20px;
   height: 20px;
 }
@@ -1724,7 +1790,15 @@
 .kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="record-question"] svg,
 .kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="add-prerequisite"] svg {
   color: var(--accent-text);
-  fill: var(--accent-text);
+  fill: none;
+}
+
+/* 记录疑问与添加前置节点属于同组操作，二者之间只留间距。 */
+.kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="record-question"]
+  + .divider:has(+ [data-toolbar-item="add-prerequisite"]) {
+  width: 2px;
+  margin: 0;
+  background: transparent;
 }
 
 .kn-root .kn-editor-rich .milkdown .milkdown-toolbar [data-toolbar-item="record-question"]:hover,
@@ -1869,7 +1943,11 @@
     animation: kn-editor-surface-in 190ms var(--kn-ease);
   }
 
-  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar {
+  .kn-root .kn-editor-rich .milkdown .milkdown-toolbar,
+  .kn-root .kn-editor-rich .milkdown .language-picker .list-wrapper,
+  .kn-root .kn-editor-rich .milkdown .milkdown-link-preview .link-preview,
+  .kn-root .kn-editor-rich .milkdown .milkdown-link-edit .link-edit,
+  .kn-root .kn-editor-rich .milkdown .milkdown-latex-inline-edit .container {
     animation: kn-editor-toolbar-in 130ms var(--kn-ease);
   }
 

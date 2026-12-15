@@ -14,7 +14,7 @@
  *   外加**搜索**（走宿主 `POST {kind:'search-nodes'}`，与模型看到的同一套检索）。
  * - 每一步都上报（`chat-selection/…`），出问题可从 `kn_status` 自证。
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
@@ -179,29 +179,34 @@ function ensureStyle(): void {
      * 和「引用」胶囊并排、同一条浮条、由宿主统一定位（按选区居中、夹在可视区内、跟着滚动走）✓。
      * 只要一颗按钮 + 左边 6px 间隔，容器本身不画任何底/边/影 —— 视觉上就是宿主那颗胶囊的兄弟 ✓。
      */
-    ".kn-sel-bar { display: inline-flex; align-items: center; vertical-align: middle; }",
+    ".kn-sel-bar { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }",
+    ".kn-sel-bar .kn-sel-action { display: inline-flex; align-items: center; justify-content: center; text-align: center; min-width: 0; }",
     "[data-text-interaction-surface] .kn-sel-bar { margin-left: 6px; }",
     /*
      * 宿主**没有**开浮层时（没装「引用」插件 / 这次不适用 / 还没放好）自己浮在选区上方 ✓ ——
      * 位置还是以前那条：胶囊中心对着选区中心、`bar.y - 40`（见下面的行内 style ✓）。
      */
     ".kn-sel-bar-float { position: fixed; z-index: 10001; transform: translateX(-50%); }",
+    ".kn-sel-bar-float { width: max-content; max-width: calc(100vw - 16px); }",
+    ".kn-sel-bar-float .kn-sel-action { overflow-wrap: anywhere; }",
     /*
      * 「收集知识点」弹窗的标签组（形态照设计稿 `knowledgenet-multiselect-design.html`）：
-     * 一个 chip = 一个待建的知识点，chip 内可改名、× 可删；末尾一个输入框负责新增 ✓。
+     * 一个标签对应一个待建的知识点，可改名、删除。继续划词即可追加。
      * 弹窗外壳复用上面那套 `.kn-pick-*`（同一个设计语言，两处弹窗共用 ✓）。
      */
     ".kn-ms-label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 9px; }",
     ".kn-ms-label-row .kn-pick-label { margin: 0; }",
-    ".kn-ms-composer { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 7px; min-height: 90px; padding: 10px; box-sizing: border-box;",
-    "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: var(--dsw-alias-bg-layer-1); }",
+    ".kn-ms-composer { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 7px; min-height: 78px; max-height: clamp(84px, 24dvh, 178px); padding: 9px; box-sizing: border-box;",
+    "  overflow: auto; scrollbar-width: thin; scroll-padding: 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-base); }",
     ".kn-ms-composer:focus-within { border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }",
-    ".kn-ms-chip { display: inline-flex; align-items: center; gap: 3px; box-sizing: border-box; max-width: 100%; min-height: 30px; padding: 0 5px 0 10px;",
-    "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: var(--dsw-alias-bg-layer-2); color: inherit; }",
+    ".kn-ms-chip { display: inline-flex; align-items: center; gap: 5px; box-sizing: border-box; min-width: 0; max-width: 100%; min-height: 30px; padding: 2px 3px 2px 9px;",
+    "  border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px; background: var(--dsw-alias-bg-layer-1); color: inherit; }",
     ".kn-ms-chip:focus-within, .kn-search-wrap:focus-within { outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: -1px; }",
     ".kn-search-wrap:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); }",
-    ".kn-ms-chip input { min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }",
-    ".kn-ms-remove { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px;",
+    ".kn-ms-chip input { field-sizing: content; width: auto; min-width: 1.8em; max-width: 300px; padding: 0; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; text-overflow: ellipsis; }",
+    ".kn-ms-chip input:focus { text-overflow: clip; }",
+    ".kn-ms-chip:has([aria-invalid=true]) { border-color: var(--dsw-alias-state-error-primary); }",
+    ".kn-ms-remove { display: grid; flex: none; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 5px;",
     "  background: transparent; color: var(--dsw-alias-label-secondary); font-size: 16px; line-height: 1; cursor: pointer; }",
     ".kn-ms-remove:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); color: inherit; }",
     /*
@@ -209,7 +214,7 @@ function ensureStyle(): void {
      * 知识点只能来自对话划词，标签本身仍可就地改名（`.kn-ms-chip input`）。
      */
     /* 一个标签都没有时的引导语（只是提示，不是"可以在这里输入"的输入位） */
-    ".kn-ms-placeholder { align-self: center; color: var(--dsw-alias-label-secondary); font-size: 12px; }",
+    ".kn-ms-placeholder { align-self: center; color: var(--dsw-alias-label-secondary); font-size: 12px; overflow-wrap: anywhere; }",
     ".kn-ms-details { margin: 8px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary); }",
     /*
      * 「是否添加为前置」这一行：**两个互斥选项**（创建独立节点 / 添加为前置）✓。
@@ -219,10 +224,11 @@ function ensureStyle(): void {
      */
     ".kn-ms-mode { display: flex; flex-wrap: wrap; align-items: stretch; gap: 4px; padding: 3px; border-radius: 10px; margin: 14px 0 0;",
     "  background: var(--dsw-alias-bg-base); font-size: 12px; color: var(--dsw-alias-label-secondary); }",
-    ".kn-ms-radio { display: inline-flex; flex: 1 1 auto; justify-content: center; align-items: center; gap: 7px; padding: 7px 8px; border-radius: 7px; cursor: pointer; color: inherit; font-size: 12px; }",
+    ".kn-ms-radio { display: inline-flex; flex: 1 1 110px; min-width: 0; justify-content: center; align-items: center; gap: 7px; padding: 7px 8px; border-radius: 7px; cursor: pointer; color: inherit; font-size: 12px; text-align: center; overflow-wrap: anywhere; }",
     ".kn-ms-radio:has(:checked) { color: var(--dsw-alias-brand-primary); background: var(--dsw-alias-bg-layer-1); box-shadow: 0 1px 5px rgb(0 0 0 / 9%); }",
-    ".kn-ms-radio input { margin: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }",
-    ".kn-ms-radio:hover { color: var(--dsw-alias-label-primary); }",
+    ".kn-ms-radio input { flex: none; margin: 0; accent-color: var(--dsw-alias-brand-primary); cursor: pointer; }",
+    ".kn-ms-radio:has(:focus-visible) { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -1px; }",
+    ".kn-ms-radio:hover:not(:has(:checked)) { color: var(--dsw-alias-label-primary); }",
     ".kn-ms-drag { height: 4px; width: 42px; margin-inline: auto; border-radius: 8px; background: var(--dsw-alias-border-l2); }",
     ".kn-pick-head:hover .kn-ms-drag { background: var(--dsw-alias-state-idle-primary); }",
     /*
@@ -230,26 +236,27 @@ function ensureStyle(): void {
      * 头部 / 内容 / 底部三段，全出血分隔线；字段与结果行都走宿主 token，亮暗主题自动跟随 ✓。
      */
     ".kn-pick-dialog {",
-    "  box-sizing: border-box; width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain;",
+    "  display: flex; flex-direction: column; box-sizing: border-box; width: min(520px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: hidden;",
     /*
      * **必须显式 `pointer-events: auto`**：收集弹窗的遮罩是 `pointer-events: none`（这样还能继续在对话里划词 ✓），
      * 子元素不打开指针事件的话整个弹窗都点不动 ✗（旧 `.kn-sel-modal` 就带着这一条，重构时容易漏）。
      */
     "  pointer-events: auto;",
+    "  --kn-pick-pad: clamp(13px, 4vw, 22px); overscroll-behavior: contain; overflow-wrap: anywhere;",
     "  border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px;",
     "  background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary);",
     "  box-shadow: 0 4px 12px rgb(0 0 0 / 5%), 0 18px 56px rgb(0 0 0 / 19%); font-size: 13px; line-height: 1.5; scrollbar-width: thin; }",
     /* 头部现在只承担"拖动把手"（标题已按用户要求去掉），所以内边距改小、只留拖拽区 ✓ */
-    ".kn-pick-head { padding: 12px 22px 14px; }",
+    ".kn-pick-head { flex: none; padding: 12px var(--kn-pick-pad); }",
     /* 注：`.kn-pick-title` / `.kn-pick-subtitle` 已随标题删除一起移除（没有元素再用它们） */
-    ".kn-pick-content { padding: 0 22px 15px; }",
+    ".kn-pick-content { min-height: 0; padding: 2px var(--kn-pick-pad) 16px; overflow: auto; scrollbar-width: thin; scroll-padding-block: 10px; overscroll-behavior: contain; }",
     /*
      * 注：`.kn-pick-chip*`（第二层弹窗里那排"被添加的知识点"）已随**两层弹窗合并**一起删掉 ✓ ——
      * 现在标签只有一份（`.kn-ms-chip*`），不会再出现"两个弹窗各有一套标签"的重复形态 ✓。
      */
     /* 「添加为谁的前置」：与上面的标签区隔开（展开时才有） */
     ".kn-pick-target { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--dsw-alias-border-l1); }",
-    ".kn-pick-label { display: block; margin: 0 0 8px; font-size: 12px; font-weight: 500; }",
+    ".kn-pick-label { display: block; margin: 0 0 8px; font-size: 13px; font-weight: 600; }",
     ".kn-pick-group { margin: 14px 0 8px; font-size: 12px; color: var(--dsw-alias-label-secondary); }",
     /*
      * 搜索框：**图标与输入框是同一行的两个 flex 子项**，不是"绝对定位盖在输入框上"。
@@ -270,37 +277,49 @@ function ensureStyle(): void {
     "  background: transparent; color: inherit; font: inherit; }",
     ".kn-search-input::placeholder { color: var(--dsw-alias-label-secondary); }",
     /* 结果行：整行可点，选中时描边 + ✓ */
-    ".kn-pick-results { display: flex; flex-direction: column; gap: 3px; max-height: min(236px, 34dvh); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }",
-    ".kn-pick-row { display: flex; align-items: center; width: 100%; min-height: 34px; padding: 6px 10px;",
+    ".kn-pick-results { display: flex; flex-direction: column; gap: 3px; max-height: min(236px, 34dvh); overflow: auto; scrollbar-width: thin; scroll-padding: 4px; }",
+    ".kn-pick-row { display: flex; flex: none; align-items: center; box-sizing: border-box; gap: 10px; width: 100%; min-height: 36px; padding: 6px 10px;",
     "  border: 1px solid transparent; border-radius: 6px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }",
     ".kn-pick-row:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); }",
     ".kn-pick-row[aria-pressed='true'] { border-color: var(--dsw-alias-brand-primary); background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }",
     ".kn-pick-dialog button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }",
-    ".kn-pick-row-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
-    ".kn-pick-row-mark { margin-left: auto; padding-left: 10px; font-size: 11px; color: var(--dsw-alias-label-secondary); }",
-    ".kn-pick-row[aria-pressed='true'] .kn-pick-row-mark { color: inherit; }",
+    ".kn-pick-row-name { min-width: 0; flex: 1; }",
+    ".kn-pick-row-name > * { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+    ".kn-pick-row-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; max-width: 40%; text-align: center; font-size: 12px; color: var(--dsw-alias-label-secondary); }",
+    ".kn-pick-row[aria-pressed='true'] .kn-pick-row-mark { color: var(--dsw-alias-brand-primary); }",
     ".kn-pick-empty { margin: 0; padding: 7px 10px; font-size: 12px; color: var(--dsw-alias-label-secondary); }",
     /* 底部：状态行 + 取消/确认添加 */
-    ".kn-pick-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 22px;",
+    ".kn-pick-foot { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 9px 12px; padding: 13px var(--kn-pick-pad);",
     "  border-top: 1px solid var(--dsw-alias-border-l2); }",
-    ".kn-pick-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-secondary); }",
-    ".kn-pick-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-inline-start: auto; }",
-    ".kn-pick-btn { min-height: 34px; padding: 4px 13px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px;",
+    ".kn-pick-status { flex: 1 1 116px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }",
+    ".kn-pick-actions { display: flex; gap: 8px; max-width: 100%; margin-inline-start: auto; }",
+    ".kn-pick-btn { display: inline-flex; align-items: center; justify-content: center; text-align: center; min-width: 0; min-height: 34px; padding: 5px 13px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px;",
     "  background: transparent; color: inherit; font: inherit; cursor: pointer; }",
-    ".kn-pick-btn:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); }",
+    ".kn-pick-btn:hover:enabled { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); }",
     ".kn-pick-btn.is-primary { border-color: transparent; background: var(--dsw-alias-brand-primary);",
-    "  color: var(--dsw-alias-bg-base); }",
-    ".kn-pick-btn.is-primary:hover:not(:disabled) { filter: brightness(1.06); }",
+    "  color: var(--dsw-alias-bg-base); font-weight: 500; }",
+    ".kn-pick-btn.is-primary:hover:enabled { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 90%, var(--dsw-alias-label-primary)); }",
+    ".kn-pick-btn.is-primary:focus-visible { outline-color: var(--dsw-alias-bg-base); outline-offset: -4px; }",
     ".kn-pick-btn.is-primary:disabled { opacity: .42; cursor: not-allowed; }",
-    ".kn-pick-row-name small { margin-left: 6px; color: var(--dsw-alias-label-secondary); }",
+    ".kn-pick-row-name small { color: var(--dsw-alias-label-secondary); font-size: 11px; }",
+    "@media (max-width: 380px) {",
+    "  .kn-pick-foot { padding-block: 10px; }",
+    "  .kn-pick-status { flex-basis: 100%; }",
+    "  .kn-pick-actions { width: 100%; }",
+    "  .kn-pick-btn { flex: 1 1 auto; padding-inline: 8px; }",
+    "}",
+    "@media (max-height: 340px) {",
+    "  .kn-pick-dialog { display: block; overflow: auto; }",
+    "  .kn-pick-content { overflow: visible; }",
+    "}",
     "@media (prefers-reduced-motion: no-preference) {",
     "  .kn-pick-dialog, .kn-ms-chip, .kn-pick-target { animation: kn-pick-appear 145ms ease-out; }",
     "  .kn-pick-dialog :is(button, .kn-ms-radio, .kn-ms-drag, .kn-ms-composer, .kn-search-wrap) { transition: color 125ms ease, background-color 125ms ease, border-color 125ms ease, box-shadow 125ms ease; }",
     "  @keyframes kn-pick-appear { from { opacity: 0; } }",
     "}",
     ".kn-pick-dialog[aria-busy=true] { cursor: progress; }",
-    ".kn-pick-error { overflow-wrap: anywhere; margin: 0 22px 14px; font-size: 12px; color: var(--dsw-alias-state-error-primary); }",
-    ".kn-pick-section { margin-bottom: 8px; font-size: 12px; font-weight: 500; color: var(--dsw-alias-label-secondary); }",
+    ".kn-pick-error { flex: none; max-height: 18dvh; overflow: auto; scrollbar-width: thin; margin: 0 var(--kn-pick-pad) 14px; font-size: 12px; color: var(--dsw-alias-state-error-primary); }",
+    ".kn-pick-section { margin-bottom: 8px; font-size: 13px; font-weight: 600; }",
   ].join("\n");
   /*
    * 已经存在同 id 的 `<style>` 时**更新内容，不能直接 return** ✓。
@@ -646,6 +665,27 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
   } | null>(null);
   /** 弹窗位置（拖动标题后固定；null = 居中 ✓） */
   const [multiPos, setMultiPos] = useState<{ x: number; y: number } | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const endDragRef = useRef<(() => void) | null>(null);
+  const openedWithKeyboard = useRef(false);
+  const previousCount = useRef(0);
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current;
+    const composer = dialog?.querySelector<HTMLElement>(".kn-ms-composer");
+    if (composer && chips.length > previousCount.current) {
+      // 鼠标收集时只滚动标签区，保留正文选区和聊天滚动位置。
+      if (openedWithKeyboard.current && previousCount.current === 0) {
+        composer.querySelector("input")?.focus({ preventScroll: true });
+      } else {
+        composer.scrollTop = composer.scrollHeight;
+      }
+      openedWithKeyboard.current = false;
+    }
+    previousCount.current = chips.length;
+  }, [chips.length]);
+
+  useEffect(() => () => endDragRef.current?.(), [multiOpen]);
 
   /*
    * 多选弹窗打开时，**Esc = 取消** ✓。
@@ -677,6 +717,8 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
     const startY = event.clientY;
     const dialog = event.currentTarget.closest(".kn-pick-dialog");
     if (!dialog || event.button !== 0) return;
+    event.preventDefault();
+    endDragRef.current?.();
     const origin = dialog.getBoundingClientRect();
     draggingRef.current = true;
     const onMove = (move: MouseEvent): void => {
@@ -689,12 +731,16 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
     };
     const onUp = (): void => {
       draggingRef.current = false;
+      endDragRef.current = null;
       try { window.getSelection()?.removeAllRanges(); } catch { /* 忽略 */ }
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("blur", onUp);
     };
+    endDragRef.current = onUp;
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+    window.addEventListener("blur", onUp);
   };
 
   /**
@@ -1670,6 +1716,26 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
     : results;
   const repeated = duplicateTitles(pickRows);
 
+  /** 焦点在搜索框和真实按钮之间移动。选择目标后仍须按底部按钮才写入。 */
+  const navigateResults = (event: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229
+      || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const { key, currentTarget, target } = event;
+    if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End") return;
+    const search = currentTarget.querySelector("input");
+    const rows = [...currentTarget.querySelectorAll<HTMLButtonElement>(".kn-pick-row")];
+    if (rows.length === 0) return;
+    const index = rows.findIndex((row) => row === target);
+    if (index === -1 && (target !== search || key === "Home" || key === "End")) return;
+    const next = key === "Home" ? rows[0] : key === "End" ? rows.at(-1)
+      : key === "ArrowDown" ? rows[Math.min(index + 1, rows.length - 1)]
+      : index === 0 ? search : index === -1 ? rows.at(-1) : rows[index - 1];
+    if (!next) return;
+    event.preventDefault();
+    event.stopPropagation();
+    next.focus();
+  };
+
   /**
    * 切回「创建独立节点」：把上一次的报错清掉 ✓。
    * 不主动清目标选择 —— 用户可能只是来回比较一下模式，切回来时选择还在更省事 ✓。
@@ -1763,7 +1829,11 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
         * - `bar.host === null` ⇒ 自己浮在选区上方（宿主没装「引用」插件时的兜底 ✓）。
         */}
       {bar === null || gateAllowedRef.current !== true ? null : createPortal(
-        <div className={barClassName} style={bar.host === null ? { left: bar.x, top: Math.max(8, bar.y - 40) } : undefined}>
+        <div className={barClassName} style={bar.host === null ? {
+          left: 0,
+          top: Math.max(8, bar.y - 40),
+          translate: `clamp(50% + 8px, ${bar.x}px, 100vw - 50% - 8px)`,
+        } : undefined}>
           <button
             type="button"
             className="kn-sel-action"
@@ -1773,7 +1843,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
              * 浮条也不会因为 selectionchange 先把自己收掉（表现为"点了没反应" ✗）。
              */
             onMouseDown={(event) => { event.preventDefault(); }}
-            onClick={() => {
+            onClick={(event) => {
               /*
                * 现读选区优先；**读不到就回落到浮条弹出时记下的原文** ✓
                * （旧实现只现读 ⇒ 选区一旦被清掉就 `return`，用户看到的就是"点了没反应" ✗）。
@@ -1781,6 +1851,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
               const live = normalizeSnippet(window.getSelection()?.toString() ?? "").trim();
               const text = live === "" ? bar.text : live;
               if (text === "") return;
+              openedWithKeyboard.current = event.detail === 0;
               /* 打开弹窗：当前这段文字就是第一个标签 ✓（之后继续划词会往后追加 ✓） */
               setChips(appendChips([], text));
               batchRef.current = { scope: batchScope(), root: "" };
@@ -1807,13 +1878,14 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
 
       {/*
         * **收集知识点弹窗**（浮条点开后出现）：形态按设计稿 `knowledgenet-multiselect-design.html` ✓
-        * —— 头部（可拖动）→ 「被添加的知识点」标签组 + 末尾新标签输入框 → 说明 → 底部计数与三个动作。
+        * —— 头部（可拖动）→ 可改名的知识点标签组 → 说明 → 方式与目标 → 状态和操作。
         * 之后每在对话里划一块文字，就自动追加一个标签 ✓（一个标签 = 一个节点）。
         */}
       {multiOpen ? createPortal(
         <div className="kn-sel-mask" role="presentation">
           <div
             className="kn-pick-dialog"
+            ref={dialogRef}
             role="dialog"
             aria-busy={writing}
             {...(writing || pendingCandidates ? { inert: "" } : {})}
@@ -1822,7 +1894,11 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
              * 悬空引用会让读屏念不出弹窗名字 ✗）。
              */
             aria-label={copy.multiLabel}
-            style={multiPos === null ? undefined : { position: "fixed", left: multiPos.x, top: multiPos.y, margin: 0 }}
+            // 拖动后展开目标区、追加标签或缩放窗口时，用弹窗自身的新宽高重新限位。
+            style={multiPos === null ? undefined : {
+              position: "fixed", left: 0, top: 0, margin: 0,
+              translate: `clamp(8px, ${multiPos.x}px, 100vw - 100% - 8px) clamp(8px, ${multiPos.y}px, 100dvh - 100% - 8px)`,
+            }}
           >
             <div
               className="kn-pick-head"
@@ -1854,8 +1930,9 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                     <input
                       value={name}
                       aria-label={tr("chipNameLabel", { index: index + 1 })}
-                      /* 宽度跟着内容走（设计稿的做法 ✓），长标题最多 300px */
-                      style={{ width: Math.min(300, Math.max(24, name.length * 14 + 8)) }}
+                      aria-invalid={!name.trim()}
+                      title={name}
+                      size={Math.max(2, Math.min(30, name.length * 2))}
                       onChange={(event) => {
                         const value = event.target.value;
                         setChips((current) => current.map((item, i) => (i === index ? value : item)));
@@ -1867,9 +1944,20 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                       aria-label={tr("chipRemoveLabel", { name })}
                       /* 按下别动选区/焦点，免得删一个标签就把对话里的选区弄没 ✓ */
                       onMouseDown={(event) => { event.preventDefault(); }}
-                      onClick={() => { setChips((current) => current.filter((_, i) => i !== index)); }}
+                      onClick={(event) => {
+                        // 按索引复用节点时，删除末项才会卸载已聚焦的按钮。
+                        if (event.currentTarget === document.activeElement && index === chips.length - 1) {
+                          const dialog = dialogRef.current;
+                          const previous = dialog?.querySelectorAll<HTMLButtonElement>(".kn-ms-remove")[index - 1];
+                          (previous ?? dialog?.querySelector<HTMLInputElement>(".kn-ms-mode :checked"))?.focus();
+                        }
+                        setChips((current) => current.filter((_, i) => i !== index));
+                      }}
                     >
-                      ×
+                      <svg aria-hidden="true" viewBox="0 0 16 16" width={14} height={14} style={{ width: 14, height: 14 }}
+                        fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+                        <path d="M4 4l8 8M12 4l-8 8" />
+                      </svg>
                     </button>
                   </span>
                 ))}
@@ -1927,7 +2015,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                 * 搜索框（带放大镜）→ 推荐/搜索结果 → 可选中行 ✓。
                 */}
               {asPrereq ? (
-                <div className="kn-pick-target">
+                <div className="kn-pick-target" onKeyDown={navigateResults}>
                   <div className="kn-pick-section">{copy.targetSection}</div>
 
                   {/*
@@ -1974,6 +2062,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                       placeholder={copy.searchPlaceholder}
                       /* 可见标签删掉后，名字改由 aria-label 给（读屏仍能念出"搜索知识点"）✓ */
                       aria-label={props.copy.searchLabel ?? props.copy.searchHint}
+                      aria-controls={pickRows.length ? PICK_SEARCH_ID + "-results" : undefined}
                       /* 输入框自己不画框（框在外层），也不依赖任何外部样式表 ✓ */
                       style={{
                         flex: 1,
@@ -2018,7 +2107,8 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                   ) : null}
 
                   {pickRows.length === 0 ? null : (
-                    <div className="kn-pick-results" aria-label={query.trim() === "" ? props.copy.recommended : (copy.resultsLabel)}>
+                    <div className="kn-pick-results" id={PICK_SEARCH_ID + "-results"} role="group"
+                      aria-label={query.trim() === "" ? props.copy.recommended : (copy.resultsLabel)}>
                       {pickRows.map((row) => {
                         const active = selectedTarget?.id === row.id;
                         return (
@@ -2027,10 +2117,16 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                             type="button"
                             className="kn-pick-row"
                             aria-pressed={active}
+                            title={repeated.has(row.title) ? row.title + " · " + nodeDetail(row) : row.title}
                             onClick={() => { setSelectedTarget({ id: row.id, title: row.title }); }}
                           >
-                            <span className="kn-pick-row-name">{row.title}{repeated.has(row.title) ? <small>{nodeDetail(row)}</small> : null}</span>
-                            <span className="kn-pick-row-mark">{active ? "✓" : (copy.selectMark)}</span>
+                            <span className="kn-pick-row-name"><bdi>{row.title}</bdi>{repeated.has(row.title) ? <small>{nodeDetail(row)}</small> : null}</span>
+                            <span className="kn-pick-row-mark" aria-hidden="true">{active ? (
+                              <svg width={16} height={16} viewBox="0 0 16 16" style={{ width: 16, height: 16 }}
+                                fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M2.75 8.25 6.25 11.75 13.25 4.5" />
+                              </svg>
+                            ) : copy.selectMark}</span>
                           </button>
                         );
                       })}
@@ -2041,7 +2137,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
             </div>
 
             <div className="kn-pick-foot">
-              <div className="kn-pick-status">
+              <div className="kn-pick-status" role="status" title={asPrereq ? selectedTarget?.title : undefined}>
                 {/*
                   * 底部状态行两用（设计稿）：
                   * 建独立节点时说明"有几个知识点"；勾了前置时就说明"挂到哪个节点下" ✓
@@ -2073,10 +2169,10 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                    */
                   disabled={chips.length === 0 || writing || chips.some(chip => !chip.trim()) || (asPrereq && selectedTarget === null)}
                   title={
-                    chips.length === 0 ? tr("needOneChip")
+                    chips.length === 0 || chips.some(chip => !chip.trim()) ? tr("needOneChip")
                       : asPrereq && libraryTitles !== null && Object.keys(libraryTitles).length === 0
                         ? tr("libraryEmpty")
-                        : undefined
+                        : asPrereq && selectedTarget === null ? copy.statusPick : undefined
                   }
                   onClick={() => {
                     /*

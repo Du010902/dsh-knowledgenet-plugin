@@ -77,29 +77,9 @@ const ORBIT_BASIS_PATCHED = [
   "  const cosPitch = Math.cos(state.pitch);",
 ].join("\n");
 
-/** 上游 renderer.ts 的连线透明度（补丁点）：选中节点后"无关边"会被压暗 + 按深度衰减 */
-const EDGE_ALPHA_NEEDLE = [
-  "      const alpha = emphasized",
-  "        ? 0",
-  "        : (focus !== null ? EDGE_ALPHA_DIMMED : EDGE_ALPHA) * depthFade;",
-].join("\n");
 /**
- * 统一成"**与选中节点相关的边走强调色（强调层不变），其余一律正常色**"。
- *
- * 用户的要求：选中节点后不该出现"有的粗有的细、有的浓有的淡"。
- * 相关边本来就由强调层（2px + 箭头）单独画，这里只需让**其余边**不再被压暗、
- * 也不再按深度衰减——即恒定用 `EDGE_ALPHA`。
- */
-const EDGE_ALPHA_PATCHED = "      const alpha = emphasized ? 0 : EDGE_ALPHA;";
-
-/**
- * 选中变化时把**引擎自己的事实**派发出去（只读上报，不改渲染行为）。
- *
- * 用途：回答"图上四条边都连着选中节点，为什么看起来只有三条被强调"。
- * 已确认（第一版上报）：引擎边数 = 仪表盘磁盘一致、`relatedEdges` 四条齐全 —— 数据侧没问题。
- * 所以这一版补上**决定性的量**：每条相关边在**细线层**的 alpha（>0 = 真的被细线层画出来了）
- * 与在**强调层**里的 RGB，再加上两层材质的 `vertexColors` 开关与调色板实际取值。
- * 一次即可判定"谁被哪一层画、用的什么颜色"。
+ * 选中时沿用原诊断事件。强调边从背景几何中剔除，所以其 baseAlpha 始终为 0。
+ * 背景线与强调线的缓冲区由 patchSpaceVisuals 分别维护。
  */
 const SELECTION_NEEDLE = [
   "    this.relatedEdges = relatedEdges;",
@@ -113,14 +93,11 @@ const SELECTION_PATCHED = [
   "        const __ids = this.graph?.ids ?? [];",
   "        const __idOf = (i) => __ids[i] ?? String(i);",
   "        const __edgeList = this.graph?.edges ?? [];",
-  "        const __base = this.edges?.geometry?.getAttribute?.(\"color\")?.array;",
   "        const __activeColors = this.activeColors;",
   "        const __round = (rgb) => rgb ? [Number(rgb[0].toFixed(4)), Number(rgb[1].toFixed(4)), Number(rgb[2].toFixed(4))] : null;",
   "        const __detail = relatedEdges.map((pair, i) => {",
-  "          const index = __edgeList.findIndex((item) => item.from === pair[0] && item.to === pair[1]);",
-  "          const alpha = (__base && index >= 0) ? __base[index * 8 + 3] : null;",
   "          const rgb = __activeColors ? [__activeColors[i * 6], __activeColors[i * 6 + 1], __activeColors[i * 6 + 2]] : null;",
-  "          return { from: __idOf(pair[0]).slice(0, 8), to: __idOf(pair[1]).slice(0, 8), baseAlpha: alpha === null ? null : Number(alpha.toFixed(4)), activeRgb: __round(rgb) };",
+  "          return { from: __idOf(pair[0]).slice(0, 8), to: __idOf(pair[1]).slice(0, 8), baseAlpha: 0, activeRgb: __round(rgb) };",
   "        });",
   "        window.dispatchEvent(new CustomEvent(\"knowledgenet:selection\", { detail: {",
   "          selected: selected === null ? null : __idOf(selected).slice(0, 8),",
@@ -159,9 +136,7 @@ const ACTIVE_COLOR_KEY_PATCHED = "    const colorKey = `${accent[0]},${accent[1]
 
 /**
  * 强调色（与选中节点相关的边 + 它们的箭头）按**主题**取色：
- * - 黑主题：**浅蓝**（约 #99c7f2）——深色背景上要"亮且有色相"才显眼；
- * - 亮主题：**深灰**（约 #383d40）——浅色背景上要"深"才显眼。
- *
+ * - 深色背景使用浅蓝，浅色背景使用更沉稳的蓝色。
  * 上游 `edgeActiveRgb` 取 `--accent`（青绿 #24786b），与正常边色（灰绿 ≈ #849995）在小线宽下
  * 不易区分；箭头原本也直接用 `--accent`，所以一并改成同一颜色，避免"线一个色、箭头另一个色"。
  *
@@ -170,7 +145,7 @@ const ACTIVE_COLOR_KEY_PATCHED = "    const colorKey = `${accent[0]},${accent[1]
  */
 const EMPHASIS_RGB_NEEDLE = '  edgeActiveRgb: parseColor(css("--accent"), "#24786b"),';
 const EMPHASIS_RGB_PATCHED =
-  "  edgeActiveRgb: isDark ? [0.38, 0.7, 1.0] : [0.09, 0.32, 0.62],";
+  "  edgeActiveRgb: isDark ? [0.47, 0.72, 1.0] : [0.19, 0.40, 0.79],";
 const ARROW_CREATE_NEEDLE =
   "    this.arrowMaterial = new MeshBasicMaterial({ color: toColor(palette.accentRgb) });";
 const ARROW_CREATE_PATCHED =
@@ -178,18 +153,13 @@ const ARROW_CREATE_PATCHED =
 const ARROW_REFRESH_NEEDLE = "    this.arrowMaterial.color.copy(toColor(palette.accentRgb));";
 const ARROW_REFRESH_PATCHED = "    this.arrowMaterial.color.copy(toColor(this.palette.edgeActiveRgb));";
 
-/**
- * 强调线**加粗**（2px → 3px）。
- *
- * 为什么要动：浅蓝在 2px 细线上会被暗背景稀释成"发白"，连续反馈"看不出颜色"。
- * 线宽只有宽线层（`LineSegments2`）真正生效——普通线段的 `linewidth` 在多数平台被忽略。
- */
+/** 强调线与箭头使用同一色调，宽度用 CSS 像素计算。 */
 
 /** 星尘是装饰性微粒：用户要求不自绘装饰，直接关掉（0 个点等于不渲染） */
 const DUST_NEEDLE = "const DUST_COUNT = 95;";
 const DUST_PATCHED = "const DUST_COUNT = 0;";
 const ACTIVE_WIDTH_NEEDLE = "const ACTIVE_LINE_WIDTH = 2;";
-const ACTIVE_WIDTH_PATCHED = "const ACTIVE_LINE_WIDTH = 1.2;";
+const ACTIVE_WIDTH_PATCHED = "const ACTIVE_LINE_WIDTH = 1.55;";
 
 /*
  * 节点大小（用户要求）：
@@ -267,10 +237,10 @@ const RING_NEEDLE = [
 ].join("\n");
 const RING_PATCHED = [
   "const RING_OUTER_OFFSET = 4;",
-  "const RING_OUTER_HALF = 0.7;",
-  "const RING_OUTER_ALPHA = 0.52;",
+  "const RING_OUTER_HALF = 0.78;",
+  "const RING_OUTER_ALPHA = 0.85;",
   "const RING_GLOW_OFFSET = 2;",
-  "const RING_GLOW_HALF = 1.5;",
+  "const RING_GLOW_HALF = 1.75;",
 ].join("\n");
 
 /*
@@ -416,14 +386,14 @@ const UNIVERSE_ENGINE_PATCHED = [
   "        libraryKey: libraryKey ?? \"\",",
 ].join("\n");
 
-/**
- * 画布提示文案与读屏标签（补丁点）：滚轮前进后退已删除 ⇒ 不能再教用户「滚轮靠近」✗；
- * 2026-10-29 用户又要求删掉双击的"定位/放大" ⇒ 提示里也不能再写「双击或」✗
- * （双击现在只选中，按 F 才定位 ✓）。
- *
- * `GraphUniverse.tsx` 是 vendor 副本、**逐字节冻结**（`scripts/sync-vendor.mjs --check`
- * 会核对哈希），所以只能在这道构建期补丁里改 ✓；匹配不到就构建失败，不会悄悄漏改 ✓。
- */
+/** 保留上游逐字节副本。构建时移除定位入口和不再使用的逐帧出屏检测。 */
+function patchSpaceControls(code, replacements) {
+  for (const [pattern, value = ""] of replacements) {
+    if (!pattern.test(code)) throw new Error("Space controls changed: " + pattern);
+    code = code.replace(pattern, value);
+  }
+  return code;
+}
 const UNIVERSE_HINT_NEEDLE =
   "拖动旋转 · 滚轮靠近 · 单击选择节点或关系 · 右键连线可断开 · 双击或 F 定位选中节点";
 const SPACE_LABEL_SUBSTITUTIONS = [
@@ -431,7 +401,8 @@ const SPACE_LABEL_SUBSTITUTIONS = [
     'import { planSpaceLabels, shortSpaceTitle } from "../../../client/space-labels.ts";'],
   ["private retained = new Set<string>();", "private retained = new Map<string, number>();"],
   ["const plan = planLabels(", "const plan = planSpaceLabels("],
-  ["      this.retained,\n    );", "      this.retained, projected,\n    );"],
+  ["      this.retained,\n    );", "      this.retained, projected, graph,\n    );"],
+  ["font: isSelected ? 14 : important ? 12 : 11,", "font: isSelected ? 13 : important ? 12.5 : 12,"],
   ["this.retained = new Set(plan.placements.map((placement) => placement.id));", "this.retained = plan.sides;"],
   ["node.visible && !this.related.has(node.index)", "node.visible && node.index !== this.hover && node.index !== this.selected && !this.related.has(node.index)"],
   ['text: title.length > 18 ? `${title.slice(0, 17)}…` : title,', "text: shortSpaceTitle(title),"],
@@ -1156,9 +1127,9 @@ function freeRotationPatchPlugin() {
     transform(code, id) {
       const clean = String(id).split("?")[0].replaceAll("\\", "/");
       if (clean.endsWith("/vendor/upstream/graph3d/engine.ts")) {
-        // Keep global theme colors while reading node statuses from this graph instance.
+        // Read the canvas, brand and status tokens from this shadow tree.
         if (code.split("this.palette = readPalette();").length !== 3) throw new Error("Space palette call sites changed");
-        code = code.replaceAll("this.palette = readPalette();", 'this.palette = { ...readPalette(), statusRgb: readPalette(this.options.host.closest<HTMLElement>(".kn-graph")).statusRgb };');
+        code = code.replaceAll("this.palette = readPalette();", 'this.palette = readPalette(this.options.host.closest<HTMLElement>(".kn-graph"));');
         const statusSync = "    if (this.disposed) return;\n    const graph = buildSpaceGraph";
         if (!code.includes(statusSync)) throw new Error("Space graph sync call site changed");
         code = code.replace(statusSync, "    if (this.disposed) return;\n    this.handleThemeChange();\n    const graph = buildSpaceGraph");
@@ -1207,6 +1178,17 @@ function freeRotationPatchPlugin() {
           }
           patched = patched.split(needle).join(replacement);
         }
+        patched = patchSpaceControls(patched, [
+          [/^      edgeLength: DEFAULT_LAYOUT_PARAMS\.edgeLength,\n/m],
+          [/^  runCommand\(command: CameraCommand, focusId: string \| null\): void \{[\s\S]*?^    this\.autoFit = false;\n    this\.navigation\.command\(command, index,/m,
+            "  runCommand(command: CameraCommand, _focusId: string | null): void {\n    if (this.disposed || !this.graph || command.type !== \"fitAll\") return;\n    this.autoFit = false;\n    this.navigation.command(command, null,"],
+          [/^const OFFSCREEN_MARGIN = 24;\n/m],
+          [/^  onLocateRequest\(\): void;\n  onSelectedOffscreen\(offstage: boolean\): void;\n/m],
+          [/^  private selectedOffstage = false;\n/m],
+          [/^      onLocate: \(\) => options.onLocateRequest\(\),\n/m],
+          [/^    this.syncOffstage\(projected\);\n/m],
+          [/^  private syncOffstage\(projected: ProjectedNode\[\]\): void \{[\s\S]*?\n  \}\n/m],
+        ]);
         return { code: patched, map: null };
       }
       if (clean.endsWith("/vendor/upstream/components/GraphUniverse.tsx")) {
@@ -1238,8 +1220,15 @@ function freeRotationPatchPlugin() {
         code = 'import { SpaceOverlay, spaceDescription, type SpaceTranslator } from "../../../client/SpaceOverlay.tsx";\n'
           + code.slice(0, start)
           + `<SpaceOverlay t={spaceT} count={graph.nodes.length} status={status} hover={hover}
-          edgeHover={edgeHover} offstage={offstage} onLocate={() => issueLocate("toolbar")} />
+          edgeHover={edgeHover} />
       ` + code.slice(end);
+        code = patchSpaceControls(code, [
+          [/^  const \[offstage, setOffstage\] = useState\(false\);\n/m],
+          [/^  const commandSeq = useRef\(0\);\n/m],
+          [/^  const issueLocate = useCallback\([\s\S]*?\n  \}, \[\]\);\n/m],
+          [/^        onLocateRequest: .*\n        onSelectedOffscreen: .*\n/m],
+          [/syncGraph, issueLocate\]\);/, "syncGraph]);"],
+        ]);
         return {
           code: code
             .replace(UNIVERSE_PROPS_NEEDLE, UNIVERSE_PROPS_PATCHED)
@@ -1334,12 +1323,6 @@ function freeRotationPatchPlugin() {
         return { code: patch(sized, ORBIT_BASIS_HEAD, ORBIT_BASIS_PATCHED, "camera.ts 的 orbitBasis()"), map: null };
       }
       if (clean.endsWith("/vendor/upstream/graph3d/renderer.ts")) {
-        if (!code.includes(EDGE_ALPHA_NEEDLE)) {
-          throw new Error(
-            "上游 renderer.ts 的连线透明度写法变了：请同步更新 build.mjs 的补丁点。\n"
-            + `期望片段：\n${EDGE_ALPHA_NEEDLE}`,
-          );
-        }
         if (!code.includes(SELECTION_NEEDLE)) {
           throw new Error(
             "上游 renderer.ts 的强调集合写法变了：请同步更新 build.mjs 的补丁点。\n"
@@ -1379,7 +1362,6 @@ function freeRotationPatchPlugin() {
         // 这个文件不需要 trackball 的 import
         return {
           code: patchSpaceVisuals(code
-            .replace(EDGE_ALPHA_NEEDLE, EDGE_ALPHA_PATCHED)
             .replace(SELECTION_NEEDLE, SELECTION_PATCHED)
             .replace(ACTIVE_COLOR_KEY_NEEDLE, ACTIVE_COLOR_KEY_PATCHED)
             .replace(ARROW_CREATE_NEEDLE, ARROW_CREATE_PATCHED)
@@ -1401,7 +1383,7 @@ function freeRotationPatchPlugin() {
           );
         }
         return { code: code.replace(EMPHASIS_RGB_NEEDLE, EMPHASIS_RGB_PATCHED)
-          .replace(theme, 'const isDark = element?.dataset.theme === "dark" || element?.classList.contains("dark") === true;')
+          .replace(theme, 'const html = typeof document === "undefined" ? null : document.documentElement; const isDark = html?.dataset.theme === "dark" || html?.classList.contains("dark") === true;')
           .replace(watch, 'attributeFilter: ["data-theme", "class"]'), map: null };
       }
       return null;

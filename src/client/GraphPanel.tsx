@@ -47,10 +47,10 @@ import { MatchText, UiIcon } from "./PanelDetails.tsx";
 import { duplicateTitles, nodeDetail, rankNodes, revealOption, type NodeMatch, type SearchableNode } from "./node-search.ts";
 import { ShadowPanel } from "./shadow.tsx";
 import { pickWorkspacePath, resolvePanelTarget } from "./workspace-path.ts";
-/** 相机命令类型取自上游（`focusNode` / `fitAll` 都在里面），别在本地再写一份窄的 */
+/** 仅整体取景使用相机指令。 */
 import type { CameraCommand } from "../vendor/upstream/graph3d/types.ts";
 
-type EditAction = { kind: "open"; nodeId: string; locate?: boolean } | { kind: "close" }
+type EditAction = { kind: "open"; nodeId: string } | { kind: "close" }
   | { kind: "conversation"; sessionId: string; source?: ChatQuestionSource };
 
 interface PanelPayload {
@@ -106,8 +106,8 @@ const LITERAL: Record<string, string> = {
   relayout: "重新整理",
   relayoutHint: "重排布局，并把旋转中心复位到整张图",
   /* 搜索框（2026-10）：模糊匹配后**列候选**，由用户挑一个聚焦 ✓ */
-  searchPlaceholder: "搜索知识点，回车聚焦",
-  searchGo: "搜索并聚焦",
+  searchPlaceholder: "搜索知识点，回车选中",
+  searchGo: "选中搜索结果",
   searchResults: "匹配结果",
   searchMiss: "没有匹配的节点",
   /* 视图作用域（2026-10-30：默认整张图；右键节点 →「进入节点群」直接进该节点所在的群 ✓） */
@@ -144,12 +144,8 @@ const LITERAL: Record<string, string> = {
   planApplyFailed: "应用提案失败",
   planUndoFailed: "撤销失败",
   spaceFailed: "三维视图不可用；数据本身没问题，点「重试」或刷新面板再试。",
-  spaceLocateHint: "F 定位选中节点",
   spaceSelect: "单击选择",
   spaceRotate: "拖动旋转",
-  spacePan: "拖动平移",
-  spaceLocate: "定位",
-  spaceReturn: "返回选中节点",
   spaceLinks: "{count} 条直接关系",
   spaceDisconnect: "右键可断开前置关系",
   spaceLayout: "正在整理布局…",
@@ -283,7 +279,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
   const [focusView, setFocusView] = useState<HTMLDivElement | null>(null);
   const [zoom, setZoom] = useState(1);
   const [relayoutToken, setRelayoutToken] = useState(0);
-  /** 相机命令：`fitAll`（收全图）或 `focusNode`（飞到某个节点）—— 类型直接用上游那份，别再写窄的 ✓ */
+  /** 新增或重排节点时让整张图回到视野内。 */
   const [cameraCommand, setCameraCommand] = useState<CameraCommand | null>(null);
   const fitSeqRef = useRef(0);
   /*
@@ -294,11 +290,6 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
    * 引擎**常驻挂载**（不可见只做显隐）—— 反复销毁会丢 WebGL 上下文 ✗。
    */
   const [islandId, setIslandId] = useState<string | null>(null);
-  /**
-   * 换岛会重建引擎（`key` 变了）：挂载时同 seq 的相机命令会被当成"已经执行过"而跳过 ⇒
-   * 搜索命中后要补发一次聚焦命令。这里只记"挂载后该聚焦谁"，发完就清 ✓。
-   */
-  const pendingFocusRef = useRef<string | null>(null);
   /** 每座岛各自记住上次选中的节点（"每个群单独记住选择" ✓；相机由 view-cache 按作用域键记 ✓） */
   const islandSelectionRef = useRef(new Map<string, string>());
   /**
@@ -354,7 +345,6 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
     }
     // 先清记忆，避免关闭后立即被恢复。
     if (next.kind === "close") forgetOpenEditor(libraryKeyRef.current);
-    if (next.kind === "open" && next.locate) pendingFocusRef.current = next.nodeId;
     if (next.kind === "open") setFocusId(next.nodeId);
     setEditingNodeId(next.kind === "open" ? next.nodeId : null);
   }, []);
@@ -456,30 +446,12 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
    *     —— 上游 `engine.relayout()` 是"只重排布局、相机保持不动"（注释里写明了是刻意的），
    *     重排后的新球心要等控制器收到 `RELAYOUT_EVENT` 并在布局收敛时取景才复位；
    *     这里补上"立即取景"那一步，免得重排期间镜头还停在旧布局的距离上 ✓。
-   * 注意：**定位（F / 搜索聚焦）不在这里** —— 定位只动相机与朝向，不改球心 ✓。
-   * 双击节点也不定位（2026-10-29 用户要求：双击只选中，不放大局部视图 ✓）。
    */
   const fitWholeGraph = useCallback((): void => {
     fitSeqRef.current += 1;
     setCameraCommand({ seq: fitSeqRef.current, type: "fitAll", source: "toolbar" });
   }, []);
 
-  /**
-   * 飞到某个节点：**选中 + 取景**两件事一起做（搜索命中后用它 ✓）。
-   *
-   * - `setFocusId` ⇒ 高亮这个节点，并触发既有的"记住聚焦 / 上报 / 发布标题"副作用 ✓；
-   * - 再发一条 `focusNode` 相机命令 ⇒ 镜头对上去（与**按 F** 是同一条路 ✓）；
-   *   这条命令**只移动并转向相机，不改旋转中心**（2026-10-29 用户要求删掉「双击改中心」✓）。
-   *   注意**双击节点不走这条路**：双击只选中，不定位也不放大 ✓。
-   *
-   * 为什么不能只 `setFocusId`：上游把"选择"与"定位"严格分开了 —— `engine.setFocus()` 只改高亮，
-   * **不动相机**（`navigation.focusOn` 才是取景）✓。
-   */
-  const focusNodeById = useCallback((id: string): void => {
-    setFocusId(id);
-    fitSeqRef.current += 1;
-    setCameraCommand({ seq: fitSeqRef.current, type: "focusNode", nodeId: id, source: "toolbar" });
-  }, []);
   const [spaceNotice, setSpaceNotice] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
 
@@ -925,18 +897,6 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
     setIslandId(null);
   }, [editingNodeId, leaveDialog]);
 
-  /*
-   * 换岛会重建引擎（`key` 变了）⇒ 挂载时当前 seq 的命令会被当成"执行过了"而跳过 ✗。
-   * 搜索命中后在这里补发一条聚焦命令：effect 在子组件挂载之后才跑 ⇒ 引擎已经在了 ✓。
-   */
-  useEffect(() => {
-    const target = pendingFocusRef.current;
-    if (target === null || !visibleIds.has(target)) return;
-    pendingFocusRef.current = null;
-    fitSeqRef.current += 1;
-    setCameraCommand({ seq: fitSeqRef.current, type: "focusNode", nodeId: target, source: "toolbar" });
-  }, [islandId, visibleIds, editingNodeId]);
-
   /* 每座岛各记各的选中节点（"每个群单独记住选择" ✓） */
   useEffect(() => {
     if (island === null || focusId === null) return;
@@ -945,9 +905,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
   }, [island, focusId]);
 
   /*
-   * 进入视图时把焦点交给三维画布：
-   * ① 「Esc 返回整张图」要生效 —— Esc 监听挂在 `.graph` 上，焦点不在图谱区域里就收不到 ✗；
-   * ② F 定位（键盘）进来就能用 ✓（双击不再定位，只选中 ✓）。
+   * 画布接收键盘焦点，便于在节点群内按 Esc 回到整张图。
    * 画布的焦点环在 CSS 里被压掉（`.kn-root .universe:focus`），所以不会出现"点一下出现一圈高亮"✗。
    */
   useEffect(() => {
@@ -1021,10 +979,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
     else revealOption(searchList.current, searchActive);
   }, [searchOpen, searchActive, searchMatches]);
 
-  /**
-   * 聚焦候选里的第 `index` 条（用户点它，或回车时聚焦当前高亮那条 ✓）。
-   * 做完就把关键词清空、候选收起 —— 镜头已经飞过去了，界面回到干净状态 ✓。
-   */
+  /** 选中搜索结果，保留用户刚刚旋转好的视角。 */
   const focusSearchResult = (index: number): void => {
     // 保存中不切节点、也不清空关键词：让这次选择原地无效比"搜索框莫名清空"更可预期。
     if (editorSaving) return;
@@ -1033,21 +988,14 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
     void reportDiag("graph-panel", "search-focus", `${hit.via}:${hit.score}`);
     // 笔记切换先完成未保存确认。取消后原节点、镜头和草稿都要留在原处。
     if (editingNodeId !== null && editingNodeId !== hit.node.id) {
-      requestEdit({ kind: "open", nodeId: hit.node.id, locate: true });
+      requestEdit({ kind: "open", nodeId: hit.node.id });
       setSearchQuery("");
       return;
     }
     /* 命中节点所在的群：搜索必须把用户**带到能看到这个节点的视图**里 ✗ */
     const owner = mapModel?.nodeToIsland.get(hit.node.id) ?? null;
-    if (islandId === null || owner === islandId) {
-      /* 整张图包含全部节点，或本来就在这个群里：引擎还挂着，直接选中 + 飞过去 ✓ */
-      focusNodeById(hit.node.id);
-    } else {
-      /* 换群：`key` 变了会重建引擎 ⇒ 挂载后补发聚焦命令 ✓ */
-      setIslandId(owner);
-      setFocusId(hit.node.id);
-      pendingFocusRef.current = hit.node.id;
-    }
+    if (islandId !== null && owner !== islandId) setIslandId(owner);
+    setFocusId(hit.node.id);
     setSearchQuery("");
     if (editingNodeId === null) {
       requestAnimationFrame(() => {
@@ -1587,7 +1535,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
                     if (!(adopted && next === document.nodeId)) {
                       if (pending.kind === "conversation") applyEdit(pending);
                       else if (next === null) applyEdit({ kind: "close" });
-                      else applyEdit({ kind: "open", nodeId: next, locate: pending.kind === "open" && pending.locate });
+                      else applyEdit({ kind: "open", nodeId: next });
                     }
                   }
                   void load({ refresh: true });

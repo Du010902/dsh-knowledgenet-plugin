@@ -74,31 +74,34 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
     if (!busy) onClose();
   }}>
     <style>{`
-      .kn-question-capture { width: min(410px, calc(100vw - 32px)); padding: 20px; box-sizing: border-box;
-        max-height: calc(100dvh - 32px); overflow: auto; overscroll-behavior: contain;
+      .kn-question-capture { width: min(420px, calc(100vw - 24px)); padding: clamp(14px, 4vw, 20px); box-sizing: border-box;
+        max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scroll-padding: 12px;
         color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1);
-        border: 1px solid var(--dsw-alias-border-l2); border-radius: 14px; font: inherit;
-        font-size: 13px; box-shadow: 0 16px 48px rgb(0 0 0 / 18%); }
+        border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; font: inherit;
+        font-size: 13px; overflow-wrap: anywhere; box-shadow: 0 4px 12px rgb(0 0 0 / 5%), 0 18px 56px rgb(0 0 0 / 19%); }
       .kn-question-capture::backdrop { background: rgb(0 0 0 / 26%); }
       .kn-question-capture form, .kn-question-capture label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
       .kn-question-capture form { gap: 13px; line-height: 1.5; }
       .kn-question-capture strong { font-size: 15px; font-weight: 600; }
       .kn-question-capture :is(strong, label) + small { margin-top: -9px; }
-      .kn-question-capture input, .kn-question-capture select { min-width: 0; width: 100%; box-sizing: border-box;
+      .kn-question-capture input, .kn-question-capture select { min-width: 0; width: 100%; min-height: 36px; box-sizing: border-box;
         padding: 7px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px;
         color: inherit; background: var(--dsw-alias-bg-base); font: inherit; }
+      .kn-question-capture :is(input, select):not(:focus) { text-overflow: ellipsis; }
       .kn-question-capture :is(input, select):focus { outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: -1px;
         background: var(--dsw-alias-bg-layer-1); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); }
       .kn-question-capture button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
       .kn-question-capture small { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; font-size: 12px; }
       .kn-question-capture [role="alert"] { color: var(--dsw-alias-state-error-primary); }
-      .kn-question-capture footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 3px; }
-      .kn-question-capture button { padding: 6px 12px; border-radius: 7px; cursor: pointer; font: inherit;
+      .kn-question-capture footer { display: flex; justify-content: flex-end; gap: 8px; padding-top: 13px; border-top: 1px solid var(--dsw-alias-border-l1); }
+      .kn-question-capture button { display: inline-flex; justify-content: center; align-items: center; min-width: 0; min-height: 34px;
+        text-align: center; padding: 5px 13px; border-radius: 8px; cursor: pointer; font: inherit;
         color: inherit; border: 1px solid var(--dsw-alias-border-l2); background: transparent; }
+      @media (max-width: 380px) { .kn-question-capture footer button { flex: 1 1 auto; padding-inline: 8px; } }
       .kn-question-capture button:hover:enabled { background: var(--dsw-alias-bg-layer-2); }
       .kn-question-capture button[type="submit"] { background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-layer-1); border-color: transparent; font-weight: 600; }
       .kn-question-capture button[type="submit"]:hover:enabled { background: color-mix(in srgb, var(--dsw-alias-brand-primary) 88%, var(--dsw-alias-label-primary)); }
-      .kn-question-capture button:disabled { opacity: .55; cursor: default; }
+      .kn-question-capture button:disabled { opacity: .48; cursor: not-allowed; }
       @media (prefers-reduced-motion: no-preference) {
         .kn-question-capture[open], .kn-question-capture::backdrop { animation: kn-record-appear 145ms ease-out; }
         .kn-question-capture :is(input, select, button) { transition: background-color 125ms ease, box-shadow 125ms ease; }

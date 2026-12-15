@@ -221,7 +221,6 @@ function makeNavigation(layout) {
     onSelectEdge: () => {},
     onEdgeHover: () => {},
     onContextMenu: () => {},
-    onLocate: () => {},
     onCameraChange: () => {},
     onUserCameraInput: () => {},
   });

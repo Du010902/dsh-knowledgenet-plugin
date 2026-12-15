@@ -222,7 +222,7 @@ const FLAT_COUNT = 3;
 /** 造一个控制器（初始相机在 (0,0,900) 朝 −Z） */
 function makeNavigation() {
   const element = makeElement();
-  const calls = { select: [], hover: [], selectEdge: [], edgeHover: [], context: [], locate: 0, camera: 0, user: 0 };
+  const calls = { select: [], hover: [], selectEdge: [], edgeHover: [], context: [], camera: 0, user: 0 };
   const projected = [];
   const navigation = new InteriorNavigation({
     element,
@@ -235,7 +235,6 @@ function makeNavigation() {
     onSelectEdge: (index) => { calls.selectEdge.push(index); },
     onEdgeHover: (index) => { calls.edgeHover.push(index); },
     onContextMenu: (hit) => { calls.context.push(hit); },
-    onLocate: () => { calls.locate += 1; },
     onCameraChange: () => { calls.camera += 1; },
     onUserCameraInput: () => { calls.user += 1; },
   });
@@ -312,16 +311,19 @@ describe("控制器：节点数 ≤ 3 时平面展示、拖动不旋转", () => 
     assert.deepEqual(calls.select, [2], "平面模式下短点击仍要能选中节点 ✓");
   });
 
-  it("平面模式 Shift 拖动仍可平移（只动机位、不改朝向 ✓）", () => {
-    const { navigation, element } = makeNavigation();
+  it("平面模式 Shift 拖动不移位、不旋转、不关闭自动取景，也不误选", () => {
+    const { navigation, element, calls } = makeNavigation();
     enterFlat(navigation);
     const before = navigation.interiorSnapshot();
+    const changes = calls.camera;
     element.emit("pointerdown", { button: 0, pointerId: 1, clientX: 400, clientY: 300, shiftKey: true });
-    element.emit("pointermove", { pointerId: 1, clientX: 460, clientY: 300 });
+    element.emit("pointermove", { pointerId: 1, clientX: 460, clientY: 300, shiftKey: true });
     element.emit("pointerup", { pointerId: 1, clientX: 460, clientY: 300 });
-    const after = navigation.interiorSnapshot();
-    assert.notDeepEqual([...after.eye], [...before.eye], "Shift 拖动应移动机位");
-    assert.deepEqual([...after.view], [...before.view], "平移不改朝向 ✓");
+    assert.deepEqual(navigation.interiorSnapshot(), before);
+    assert.equal(calls.camera, changes);
+    assert.equal(calls.user, 0);
+    assert.deepEqual(calls.select, []);
+    assert.deepEqual(calls.selectEdge, []);
   });
 
   it("离开平面模式（节点变多）⇒ 拖动恢复旋转 ✓", () => {
