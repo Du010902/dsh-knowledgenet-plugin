@@ -34,6 +34,7 @@ function reasonText(key: string, literal: string): string {
 /** 编辑器文案（宿主 locale 缺席时的回落；正式文案在中英词典里 ✓） */
 export const EDITOR_LITERAL: Record<string, string> = {
   notePanelTitle: "节点笔记",
+  noteOutline: "笔记目录",
   closeEditor: "关闭编辑区",
   richLoading: "正在准备正文编辑器…",
   richFailed: "正文编辑器初始化失败，已改用纯文本继续编辑（内容不会丢、保存照常 ✓；重新打开这个节点可以再试一次）",

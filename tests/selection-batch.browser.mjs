@@ -100,6 +100,12 @@ test("old searches cannot override results, and Escape on a candidate does not c
   await submit.click();
   const choice = page.locator(".kn-candidate").last();
   await choice.waitFor();
+  const first = page.locator(".kn-candidate").first();
+  await first.press("ArrowDown");
+  assert.equal(await choice.getAttribute("aria-pressed"), "true");
+  assert.ok(await choice.evaluate(button => button === document.activeElement));
+  await choice.press("Home");
+  assert.equal(await first.getAttribute("aria-pressed"), "true");
   await page.keyboard.press("Escape");
   await choice.waitFor({state:"detached"});
   assert.equal(await dialog.locator(".kn-ms-chip input").inputValue(), "梯度");
@@ -210,4 +216,31 @@ test("keyboard removal keeps focus on the next useful control", async t => {
   await dialog.locator(".kn-ms-placeholder").waitFor();
   assert.ok(await dialog.getByRole("radio").first().evaluate(radio => radio === document.activeElement));
   assert.equal(await submit.isEnabled(), false);
+});
+
+test("editing chips, choosing the first match and clearing search stay in the picker without writing", async t => {
+  const {page, dialog, submit} = await batch(t);
+  await dialog.getByRole("radio").last().check();
+  const chip = dialog.locator(".kn-ms-chip input");
+  const focused = locator => locator.evaluate(el => el === document.activeElement);
+  await chip.first().press("Enter");
+  assert.ok(await focused(chip.last()));
+  await chip.last().press("Enter");
+  const search = dialog.getByRole("searchbox");
+  assert.ok(await focused(search));
+  await search.fill("注意力");
+  const row = dialog.locator(".kn-pick-row");
+  await row.waitFor();
+  assert.equal(await row.locator("mark").innerText(), "注意力");
+  await search.dispatchEvent("keydown", {key:"Enter", isComposing:true});
+  assert.equal(await submit.isEnabled(), false);
+  await search.press("Enter");
+  assert.equal(await row.getAttribute("aria-pressed"), "true");
+  assert.equal(await submit.isEnabled(), true);
+  await search.press("Escape");
+  assert.equal(await search.inputValue(), "");
+  assert.equal(await submit.isEnabled(), false);
+  await search.press("Escape");
+  await dialog.waitFor({state:"detached"});
+  assert.equal(await page.evaluate(() => window.calls.some(r => r.kind === "add-prerequisite" || r.kind === "create-node")), false);
 });

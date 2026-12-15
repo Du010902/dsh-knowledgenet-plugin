@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { planSpaceLabels, shortSpaceTitle } from "../src/client/space-labels.ts";
+import { placeSpaceTooltip, planSpaceLabels, shortSpaceTitle } from "../src/client/space-labels.ts";
 
 function node(id, x, y, tone = "normal", forced = false) {
   return { id, x, y, tone, forced, important: tone !== "normal", text: id, radius: 6, depth: 100,
@@ -72,4 +72,42 @@ test("names respect the selection bar, bottom hints, side boundaries and visibil
   assert.ok(placements[1].x <= 331 && placements[1].y < 424);
   assert.deepEqual(plan([lower], [lower], new Map(), "related").placements, []);
   assert.equal(shortSpaceTitle("a".repeat(16) + "📕title"), "a".repeat(16) + "📕…");
+});
+
+test("a passive name avoids background connections in small graphs and keeps the same hit area when hovered", () => {
+  const a = node("A", 110, 180);
+  const b = node("B", 240, 180);
+  const label = node("状态", 175, 200);
+  const dots = [a, b, label];
+  const graph = { indexById: new Map(dots.map((n, i) => [n.id, i])), neighbors: [[1], [0], []], edges: [{from: 0, to: 1}] };
+  const place = (candidate, previous) => planSpaceLabels({
+    candidates: [candidate], viewport: { width: 420, height: 440 }, density: "smart",
+    inset: { top: 62, bottom: 48 }, measure: (_, size) => size * 2,
+  }, previous, dots, graph);
+  const passive = place(label, new Map());
+  assert.equal(passive.sides.get(label.id), 1);
+  const hover = place({ ...label, forced: true, important: true, tone: "related" }, passive.sides);
+  assert.deepEqual(hover.placements[0], { ...passive.placements[0], tone: "related" });
+});
+
+test("tooltip avoids the name above the node and stays inside a narrow canvas", () => {
+  const viewport = { width: 310, height: 360 };
+  const size = { width: 166, height: 70 };
+  const label = { left: 128, right: 202, top: 147, bottom: 167 };
+  const below = placeSpaceTooltip({ x: 155, y: 180 }, viewport, size, [label]);
+  assert.ok(below.top > 180);
+  const edge = placeSpaceTooltip({ x: 300, y: 300, segment: { ax: 200, ay: 200, bx: 400, by: 400 } },
+    { width: 600, height: 600 }, size, []);
+  assert.ok(edge.left > 300 && edge.top + size.height < 300, "a diagonal relationship should remain visible from tip to tip");
+  const tight = placeSpaceTooltip({ x: 300, y: 300, segment: { ax: 240, ay: 240, bx: 360, by: 360 } },
+    { width: 600, height: 600 }, size, [
+      { left: 264, right: 344, top: 204, bottom: 230 }, { left: 240, right: 280, top: 340, bottom: 360 },
+    ]);
+  assert.ok(tight.left > 344 && tight.top + size.height < 300);
+  for (const x of [4, 154, 306]) for (const y of [65, 179, 300]) {
+    const { left, top } = placeSpaceTooltip({ x, y }, viewport, size, []);
+    assert.ok(left >= 8 && left + size.width <= viewport.width - 8);
+    assert.ok(top >= 64 && top + size.height <= viewport.height - 48);
+    assert.ok(x < left || x > left + size.width || y < top || y > top + size.height);
+  }
 });

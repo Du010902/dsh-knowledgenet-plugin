@@ -1,0 +1,86 @@
+/* Keep these box sizes in sync with the collision checks in space-labels.ts.
+   The layer itself stays transparent to gestures. Only visible names can be
+   targets, and a drag beginning on a name remains a rotation gesture. */
+.kn-graph-stage .universe-label {
+  max-width: min(calc(100% - 16px), clamp(100px, 45%, 222px));
+  line-height: 20px;
+  padding-inline: 4px;
+  border-radius: 6px;
+  user-select: none;
+  cursor: pointer;
+  -webkit-text-stroke: 3px var(--canvas);
+  text-shadow: 0 0 3px var(--canvas);
+}
+.kn-graph:not(:has(.kn-editor)) .universe:not([data-dragging]) .universe-label[data-kn-label-id] {
+  pointer-events: auto;
+}
+.kn-graph-stage .universe:has(.universe-tooltip):not([data-dragging]) { cursor: pointer; }
+.kn-graph-stage .universe-label.is-normal {
+  color: color-mix(in srgb, var(--secondary) 86%, var(--text));
+}
+.kn-graph-stage .universe-label.is-related {
+  color: var(--text);
+}
+.kn-graph-stage .universe-label.is-selected {
+  max-width: min(calc(100% - 16px), 236px);
+  padding: 2px 9px;
+  border-radius: 9px;
+  border-color: color-mix(in srgb, var(--accent) 52%, var(--surface));
+  background: color-mix(in srgb, var(--accent) 92%, var(--text));
+  color: var(--on-accent);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--accent) 14%, transparent),
+    0 3px 9px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+@media (hover: hover) {
+  .kn-graph-stage .universe-label:not(.is-selected):hover {
+    background: var(--surface);
+    color: var(--accent-text);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 38%, var(--line)),
+      0 2px 6px color-mix(in srgb, var(--text) 9%, transparent);
+    text-shadow: none;
+    -webkit-text-stroke: 0;
+  }
+}
+.kn-graph-stage .universe-tooltip {
+  max-width: min(288px, calc(100% - 16px));
+  min-width: min(144px, calc(100% - 16px));
+  gap: 6px;
+  padding: 10px 13px;
+  border-color: color-mix(in srgb, var(--line) 80%, var(--border));
+}
+.kn-graph-stage .universe-tooltip strong { line-height: 1.55; }
+.kn-graph-stage .universe-tooltip.is-edge strong { align-items: center; }
+.kn-graph-stage .universe-tooltip.is-edge bdi {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.kn-graph-stage .universe-tooltip:not(.is-edge) span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.kn-graph-stage .universe-tooltip:not(.is-edge) span::before { display: none; }
+.kn-graph-stage .universe-tooltip span small {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  font-size: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.kn-graph-stage .universe-tooltip span small:first-child::before {
+  content: "";
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--todo);
+}
+.kn-graph-stage .universe-tooltip[data-understood="true"] span small:first-child::before { background: var(--kn-positive); }
+.kn-graph-stage .universe-tooltip span small + small {
+  padding-inline-start: 7px;
+  border-inline-start: 1px solid var(--line);
+  line-height: 1.25;
+}
+.kn-graph-stage .universe-tooltip span svg { flex: none; color: var(--secondary); }

@@ -1,0 +1,188 @@
+/* The review sidebar is a continuous outline. Only the draft has an editable
+   surface. Scrolling a long outline keeps the add button and filter in reach. */
+.kn-questions {
+  --review-paper: color-mix(in srgb, var(--surface) 35%, var(--kn-aside));
+  --review-pad: 12px;
+  background: var(--review-paper);
+  padding: 0 var(--review-pad) var(--review-pad);
+  scroll-padding-block: 89px 10px;
+  container: review / inline-size;
+}
+.kn-review-head {
+  position: sticky; inset-block-start: 0; z-index: 1;
+  margin-inline: calc(-1 * var(--review-pad));
+  padding: 12px var(--review-pad) 8px;
+  border-bottom: 1px solid var(--line);
+  background: var(--review-paper);
+}
+.kn-questions:has(.kn-question-form) { scroll-padding-block-start: 56px; }
+.kn-questions-head { padding-block-end: 0; }
+.kn-questions-head strong { font-size: 14px; gap: 7px; }
+.kn-questions .kn-questions-head button {
+  min-height: 29px; padding-inline: 9px 11px;
+  border-radius: 8px; line-height: 1.4; justify-content: center;
+}
+.kn-review-progress {
+  display: grid; align-items: center; column-gap: 8px; margin: 6px 0 0 3px;
+  grid-template-columns: minmax(16px, 1fr) auto fit-content(60%);
+}
+.kn-review-progress progress {
+  width: 100%; height: 4px; appearance: none; border: 0; overflow: hidden;
+  background: var(--line); border-radius: 3px; accent-color: var(--accent);
+}
+.kn-review-progress progress::-webkit-progress-bar { background: var(--line); }
+.kn-review-progress progress::-webkit-progress-value { background: var(--accent); border-radius: 3px; }
+.kn-review-progress progress[value="0"]::-webkit-progress-value { background: transparent; }
+.kn-review-progress small { font-variant-numeric: tabular-nums; }
+.kn-review-progress button {
+  display: flex; align-items: center; gap: 4px; padding: 4px 6px;
+  min-height: 26px; color: var(--secondary); line-height: 1.45; overflow-wrap: anywhere;
+}
+.kn-review-progress button svg { flex: none; }
+.kn-review-progress button[aria-pressed="true"] { color: var(--accent-text); background: var(--accent-soft); }
+.kn-questions > p[role="status"] {
+  display: grid; place-items: center; gap: 5px; margin: 0; padding: 26px 12px;
+  color: var(--text); font-size: 13px; font-weight: 500;
+}
+.kn-questions > p[role="status"] svg, .kn-panel-list .kn-editor-dim svg { color: var(--accent-text); margin-bottom: 4px; }
+.kn-questions > p[role="status"] small { font-weight: 400; text-wrap: balance; }
+.kn-questions .kn-question-group {
+  padding: 7px 0; margin-top: 0;
+  background: transparent; border: 0; border-radius: 0; box-shadow: none;
+}
+.kn-questions .kn-question-group + .kn-question-group { border-block-start: 1px solid var(--line); }
+.kn-question-group-head { min-height: 36px; padding: 2px 0; gap: 3px; }
+.kn-questions .kn-question-group-toggle { height: 28px; }
+.kn-questions button.kn-question-group-title {
+  display: flex; align-items: center; gap: 6px; min-height: 28px; font-size: 13px;
+}
+.kn-question-group-title .kn-glyph { color: var(--accent-text); }
+.kn-question-group-title > span {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  min-width: 0; overflow: hidden; text-wrap: balance;
+}
+.kn-questions .kn-question-group-progress { padding: 2px 4px; background: transparent; }
+.kn-question-group-progress svg { display: block; }
+.kn-questions .kn-question-group-actions { width: 26px; height: 28px; }
+.kn-questions .kn-question-group-check { width: 24px; height: 28px; }
+.kn-questions .kn-question-group-body > ul {
+  border-inline-start: 1px solid color-mix(in srgb, var(--accent) 13%, var(--line));
+  padding-inline-start: 9px; margin: 1px 0 3px 11px;
+}
+.kn-question-row { gap: 8px; padding-inline: 6px 0; }
+.kn-question-row label { align-items: flex-start; gap: 10px; }
+.kn-question-row label > input { margin-block-start: 3px; }
+.kn-question-row .kn-question-actions { align-self: flex-start; margin-block-start: 3px; }
+.kn-questions .kn-question-actions { color: var(--muted); }
+.kn-questions .kn-question-actions:is(:hover,:focus-visible,:has(+ :popover-open)) { color: var(--accent-text); }
+.kn-questions .kn-question-menu button {
+  display: grid; grid-template-columns: 15px minmax(0, 1fr); align-items: center;
+  column-gap: 8px; padding: 8px 9px;
+}
+.kn-questions .kn-question-menu button small { grid-column: 2; color: var(--secondary); }
+.kn-questions .kn-question-menu .kn-question-delete { color: var(--danger); }
+.kn-question-form {
+  margin: 10px 0 4px; padding: 11px; border-color: var(--line); box-shadow: none;
+  font-size: 13px; line-height: 1.45; overflow-wrap: anywhere;
+}
+.kn-question-form label { color: var(--secondary); }
+.kn-question-form input { font-size: 13px; color: var(--text); background: var(--surface); }
+.kn-question-form > div { flex-wrap: wrap; }
+.kn-question-error, .kn-note-relations-popover .kn-editor-error {
+  padding: 9px; border-radius: 8px; background: color-mix(in srgb, var(--danger) 6%, transparent);
+  font-size: 12px; line-height: 1.6;
+}
+.kn-question-error { margin-top: 8px; }
+.kn-note-relations-popover .kn-editor-error button, .kn-question-error button { color: var(--accent-text); margin-inline: 3px; }
+@container review (max-width: 282px) {
+  .kn-question-group-title .kn-glyph, .kn-question-group-progress svg { display: none; }
+  .kn-questions .kn-question-group-progress { padding-inline: 1px; }
+  .kn-question-group-head { gap: 1px; }
+}
+@container (max-width: 730px) {
+  .kn-questions { --review-pad: 10px; }
+}
+
+/* Relations and conversations share a single independently scrollable list.
+   The search and footer stay visible as the result count changes. */
+.kn-editor-tools .kn-note-relations-popover {
+  display: flex; flex-direction: column;
+  width: min(336px, 100%); max-height: min(390px, 55vh, var(--kn-popup-room, 390px));
+  gap: 6px; padding: 8px; border-radius: 14px; line-height: 1.5;
+}
+.kn-note-relations-popover > :not(.kn-panel-list) { flex: none; }
+.kn-note-relations-head {
+  margin: -8px -8px 0; padding: 7px 9px 7px 14px; top: -8px; gap: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.kn-note-relations-head small { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.kn-note-relations .kn-note-relations-head > button { margin-inline-start: auto; width: 28px; height: 28px; }
+.kn-panel-list {
+  min-height: 46px; max-width: 100%; scrollbar-width: thin;
+  overscroll-behavior: contain; overflow: auto; scroll-padding-block: 4px;
+}
+.kn-panel-list:empty { display: none; }
+.kn-panel-list .kn-editor-dim {
+  display: flex; align-items: center; flex-direction: column; text-align: center; gap: 4px;
+  padding: 18px 12px; line-height: 1.6; color: var(--secondary); font-size: 12px;
+}
+.kn-note-relations .kn-note-relation-item {
+  padding: 9px 8px; font-size: 13px; scroll-margin: 0;
+}
+.kn-note-relations .kn-note-relation-item:hover:not(:disabled), .kn-note-relations button.kn-relation-choice:hover:enabled {
+  background: var(--accent-faint); color: var(--accent-text);
+}
+.kn-panel-list .kn-glyph:last-child { opacity: .6; }
+.kn-panel-list button:hover:enabled .kn-glyph:last-child { opacity: 1; }
+.kn-panel-list .kn-note-relation-understood {
+  font-size: 11px; line-height: 1.55; padding-inline: 6px; max-width: 42%;
+  white-space: normal; overflow-wrap: anywhere; border-radius: 6px;
+}
+.kn-note-relations-popover .kn-relation-search { padding: 3px 2px; }
+.kn-relation-search input { margin: 0; padding: 8px 10px; font-size: 13px; }
+.kn-note-relations button.kn-relation-choice {
+  min-height: 35px; padding: 7px 8px; color: var(--text); font-size: 13px;
+}
+.kn-panel-list button.kn-relation-choice > span { display: flex; align-items: center; gap: 8px; }
+.kn-panel-list button.kn-relation-choice > span span { overflow: hidden; text-overflow: ellipsis; }
+.kn-relation-choice mark { color: var(--accent-text); background: var(--accent-soft); border-radius: 3px; }
+.kn-panel-list button:focus-visible { outline: 2px solid var(--accent); background: var(--accent-soft); }
+.kn-root .kn-panel-list button:focus-visible { outline-offset: -2px; }
+.kn-note-relations button.kn-relation-create {
+  display: flex; gap: 8px; align-items: center; margin: 0; padding: 9px; border-radius: 8px;
+}
+.kn-relation-create span {
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  flex: 1; min-width: 0; overflow: hidden;
+}
+.kn-note-relations-popover .kn-relation-create:hover:enabled { background: var(--accent-soft); }
+.kn-note-relations:not(.kn-node-conversations) .kn-note-relations-add {
+  margin: 0; min-height: 34px; background: var(--accent-faint); text-align: center;
+}
+.kn-node-conversations .kn-note-relation-item {
+  display: grid; align-items: center; gap: 3px 8px; grid-template-columns: 16px minmax(0,1fr) 14px;
+}
+.kn-node-conversations .kn-note-relation-item > span {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.kn-node-conversations .kn-note-relation-item > small {
+  grid-area: 2 / 2; display: flex; flex-wrap: wrap; gap: 3px 8px; max-width: none;
+  font-size: 11px; color: var(--secondary);
+}
+.kn-node-conversations .kn-note-relation-item > .kn-glyph:last-child { grid-area: 1 / 3 / span 2; }
+.kn-node-conversations .kn-note-relation-item[data-archived="true"] { color: var(--muted); }
+.kn-node-chat-hint { text-align: center; padding: 1px 8px 2px; line-height: 1.5; }
+.kn-chat-options {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; border-top: 1px solid var(--line); padding-top: 8px;
+}
+.kn-node-conversations .kn-note-relations-popover .kn-note-relations-add {
+  justify-content: center; gap: 6px; text-align: center; margin: 0; padding: 6px; overflow-wrap: anywhere;
+}
+.kn-node-conversations .kn-chat-options .kn-note-relations-add:first-child { grid-column: 1 / -1; font-weight: 500; }
+.kn-node-conversations .kn-chat-options .kn-note-relations-add + .kn-note-relations-add { background: var(--kn-subtle); }
+.kn-node-conversations .kn-chat-options .kn-note-relations-add:hover:enabled { background: var(--accent-soft); }
+@media (prefers-reduced-motion: no-preference) {
+  .kn-review-progress progress::-webkit-progress-value { transition: width 180ms var(--kn-ease); }
+  .kn-panel-list button .kn-glyph:last-child { transition: opacity 140ms ease, transform 140ms var(--kn-ease); }
+  .kn-panel-list .kn-note-relation-item:hover:enabled .kn-glyph:last-child { transform: translateX(2px); }
+}

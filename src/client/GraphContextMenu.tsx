@@ -11,7 +11,8 @@
  * - 输入标题（加前置）；
  * - 相近节点确认（复用已有 / 仍然新建），**不擅自建重复节点**。
  */
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { deepActiveElement, restorePreviousFocus, trapTabKey } from "./modal-focus.ts";
 import { createPortal } from "react-dom";
 import { makeTranslator } from "./card-model.ts";
 import { GraphPanelIcon } from "./PanelIcon.tsx";
@@ -81,25 +82,25 @@ export function graphMenuCss(): string {
      * 菜单必须在遮罩之上（遮罩只负责点外面关闭）。
      */
     ".kn-menu {",
-    "  position: fixed; z-index: 10002; min-width: min(184px, calc(100vw - 16px)); padding: 5px;",
+    "  position: fixed; z-index: 10002; min-width: min(198px, calc(100vw - 16px)); padding: 6px;",
     "  box-sizing: border-box; max-width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; overscroll-behavior: contain;",
-    "  border: 1px solid var(--dsw-alias-border-l1); border-radius: 12px;",
+    "  border: 1px solid var(--dsw-alias-border-l1); border-radius: 14px;",
     "  background: var(--dsw-alias-bg-layer-1);",
     "  color: var(--dsw-alias-label-primary);",
     "  box-shadow: 0 2px 5px rgb(0 0 0 / 5%), 0 10px 28px rgb(0 0 0 / 10%); font-size: 12.5px; line-height: 1.5; scrollbar-width: thin; }",
     ".kn-menu-title {",
-    "  padding: 6px 10px 8px; font-size: 12px; font-weight: 500;",
+    "  padding: 7px 10px 9px; font-size: 12px; font-weight: 600;",
     "  color: var(--dsw-alias-label-secondary);",
     "  border-bottom: 1px solid var(--dsw-alias-border-l1);",
     "  margin: 0 4px 4px; padding-inline: 6px; max-width: 240px; overflow: hidden;",
     "  text-overflow: ellipsis; white-space: nowrap; }",
     ".kn-menu-item {",
     "  position: relative; display: flex; align-items: center; gap: 9px; width: 100%; box-sizing: border-box; text-align: start; padding: 6px 10px;",
-    "  border: 0; border-radius: 7px; background: transparent; color: inherit;",
-    "  font: inherit; cursor: pointer; overflow-wrap: anywhere; min-height: 34px; }",
-    ".kn-menu-item svg { flex: none; pointer-events: none; color: var(--dsw-alias-label-secondary); }",
+    "  border: 0; border-radius: 8px; background: transparent; color: inherit;",
+    "  font: inherit; cursor: pointer; overflow-wrap: anywhere; min-height: 35px; }",
+    ".kn-menu-item svg { flex: none; width: 16px; height: 16px; pointer-events: none; color: var(--dsw-alias-label-secondary); }",
     ".kn-menu-item:hover { background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent)); }",
-    ".kn-menu-item:focus-visible { outline: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 38%, transparent); outline-offset: -1px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 9%, transparent); }",
+    ".kn-menu-item:focus-visible { outline: 1px solid color-mix(in srgb, var(--dsw-alias-brand-primary) 30%, transparent); outline-offset: -1px; background: color-mix(in srgb, var(--dsw-alias-brand-primary) 8%, transparent); }",
     ".kn-menu-item:is(:hover, :focus-visible):not(.is-danger) svg { color: var(--dsw-alias-brand-primary); }",
     ".kn-menu-item.is-danger { color: var(--dsw-alias-state-error-primary); }",
     ".kn-menu-item.is-danger svg { color: inherit; }",
@@ -147,6 +148,7 @@ export function ensureGraphMenuStyle(doc: Document): void {
  */
 function PromptDialog(props: {
   title: string;
+  targetTitle?: string;
   hint: string;
   confirmLabel: string;
   cancelLabel: string;
@@ -164,6 +166,7 @@ function PromptDialog(props: {
   const [selectedId, setSelectedId] = useState<string>();
   const [active, setActive] = useState(-1);
   const listId = useId();
+  const pressedBackdrop = useRef(false);
   const list = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -186,9 +189,15 @@ function PromptDialog(props: {
     if (value.trim() && !props.busy) props.onConfirm(value.trim(), selectedId);
   };
   return (
-    <div className="kn-prompt-backdrop" role="presentation" onClick={props.busy ? undefined : props.onCancel}
+    <div className="kn-prompt-backdrop" role="presentation"
+      onPointerDown={(event) => { pressedBackdrop.current = event.currentTarget === event.target; }}
+      onClick={(event) => {
+        if (!props.busy && pressedBackdrop.current && event.currentTarget === event.target) props.onCancel();
+        pressedBackdrop.current = false;
+      }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+        if (trapTabKey(event.nativeEvent, event.currentTarget)) return;
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
@@ -196,8 +205,17 @@ function PromptDialog(props: {
         }
       }}>
       <div className="kn-prompt" role="dialog" aria-busy={props.busy} aria-label={props.title} onClick={(event) => { event.stopPropagation(); }}>
-        <div className="kn-prompt-title"><UiIcon name={props.suggestions ? "link" : "plus"} size={18} />{props.title}</div>
-        <div className="kn-prompt-body">{props.hint}</div>
+        <div className="kn-prompt-title">
+          <UiIcon name={props.suggestions ? "link" : "plus"} size={18} />
+          <span>{props.title}</span>
+          {props.targetTitle && (
+            <bdi title={props.targetTitle} style={{
+              marginInlineStart: "auto", minWidth: 0, maxWidth: "45%", fontSize: 12, fontWeight: 500,
+              overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--secondary)",
+            }}>{props.targetTitle}</bdi>
+          )}
+        </div>
+        <div className="kn-prompt-body" id={listId + "-hint"}>{props.hint}</div>
         <input
           className="kn-prompt-input"
           autoFocus
@@ -210,17 +228,21 @@ function PromptDialog(props: {
           aria-expanded={props.suggestions ? matches.length > 0 : undefined}
           aria-controls={matches.length ? listId : undefined}
           aria-activedescendant={matches[active] ? `${listId}-${active}` : undefined}
-          placeholder={props.hint}
+          aria-describedby={listId + "-hint"}
           onChange={(event) => { setValue(event.currentTarget.value); setSelectedId(undefined); setActive(-1); }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
             if (event.key === "Enter") {
               event.preventDefault();
+              event.stopPropagation();
+              if (event.repeat) return;
               if (matches[active]) choose(matches[active].node);
               else submit();
             } else if (matches.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
               event.preventDefault();
-              setActive(index => event.key === "ArrowDown" ? Math.min(index + 1, matches.length - 1) : Math.max(-1, index - 1));
+              event.stopPropagation();
+              setActive(index => event.key === "ArrowDown" ? Math.min(index + 1, matches.length - 1)
+                : index < 0 ? matches.length - 1 : index - 1);
             }
           }}
         />
@@ -231,6 +253,8 @@ function PromptDialog(props: {
                 key={node.id}
                 type="button"
                 role="option"
+                tabIndex={-1}
+                title={duplicates.has(node.title) ? node.title + " · " + nodeDetail(node) : node.title}
                 disabled={props.busy}
                 id={`${listId}-${index}`}
                 aria-selected={node.id === selectedId}
@@ -259,6 +283,8 @@ function PromptDialog(props: {
 }
 
 export interface GraphContextMenuProps {
+  /** The panel's shortcut shares this instance's prompt and write state. */
+  openCreateRef?: RefObject<((x: number, y: number) => void) | null>;
   nodes: readonly MenuNode[];
   edges: readonly MenuEdge[];
   /** 当前库的绑定：与 GET 用同一套（显式 root 优先，否则 sessionId） */
@@ -376,6 +402,20 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
   const [error, setError] = useState<string | null>(null);
   /** 空白处右键 → 「创建节点」的命名弹窗 */
   const [createNodeAt, setCreateNodeAt] = useState<{ x: number; y: number } | null>(null);
+  const createTrigger = useRef<HTMLElement | null>(null);
+  useImperativeHandle(props.openCreateRef, () => (x: number, y: number) => {
+    if (writing.current || busy || createNodeAt || prompt || pendingNew || confirmRemove || confirmRemoveNode || error) return;
+    const focused = deepActiveElement(document);
+    createTrigger.current = focused instanceof HTMLButtonElement ? focused : null;
+    setMenu(null);
+    setCreateNodeAt({ x, y });
+  }, [busy, createNodeAt, prompt, pendingNew, confirmRemove, confirmRemoveNode, error]);
+
+  useLayoutEffect(() => {
+    if (createNodeAt || !createTrigger.current) return;
+    restorePreviousFocus(createTrigger.current, null);
+    createTrigger.current = null;
+  }, [createNodeAt]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -606,7 +646,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
              * 那种场景只有一条动作，标题只会多占一行、还容易让人以为"这张图"是个可点的东西 ✗。
              */}
             {menu.kind === "canvas" ? null : (
-              <div className="kn-menu-title">
+              <div className="kn-menu-title" title={menu.kind === "node" ? titleOf(menu.id) : edgeLabel(menu.id)}>
                 {menu.kind === "node" ? titleOf(menu.id) : edgeLabel(menu.id)}
               </div>
             )}
@@ -713,6 +753,7 @@ export function GraphContextMenu(props: GraphContextMenuProps): ReactNode {
       {prompt === null ? null : (
         <PromptDialog
           title={props.copy.promptTitle}
+          targetTitle={titleOf(prompt.fromId)}
           hint={props.copy.promptHint}
           confirmLabel={props.copy.confirmCreate}
           cancelLabel={props.copy.cancel}

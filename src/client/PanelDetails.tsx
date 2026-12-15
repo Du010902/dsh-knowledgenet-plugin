@@ -1,5 +1,6 @@
 /** Decorative controls shared by the graph, editor and portal menus. */
 const strokes = {
+  outline: "M3 4h1M3 10h1M3 16h1M8 4h9M8 10h6M8 16h8",
   note: "M5 2h6.5L17 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2Zm6.5 0v5H17M6.5 10.5h7m-7 3.2h4.3",
   edit: "M12 4.5l3.5 3.5M3 17l4.3-.9 10-10a1.6 1.6 0 0 0 0-2.2l-1.2-1.2a1.6 1.6 0 0 0-2.2 0l-10 10L3 17ZM11 17h6",
   plus: "M4 10h12M10 4v12",

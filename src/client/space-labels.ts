@@ -7,9 +7,46 @@ const directions = [
   [0, -1], [0, 1], [1, 0], [-1, 0],
   [1, -1], [-1, -1], [1, 1], [-1, 1],
 ] as const;
+const tooltipDirections = [...directions, [2, -1], [-2, -1], [2, 1], [-2, 1]] as const;
 
 function intersects(a: Box, b: Box): boolean {
   return a.left < b.right + 3 && a.right + 3 > b.left && a.top < b.bottom + 3 && a.bottom + 3 > b.top;
+}
+
+/** Try each quadrant around the cursor's node or relationship. Keep the
+ * pointer clear even after clamping a wide tooltip into a narrow sidebar. */
+export function placeSpaceTooltip(
+  point: { x: number; y: number; segment?: { ax: number; ay: number; bx: number; by: number } },
+  viewport: { width: number; height: number },
+  size: { width: number; height: number },
+  labels: readonly Box[],
+) {
+  const { x, y, segment } = point;
+  const { width, height } = size;
+  const right = viewport.width - 8 - width;
+  const bottom = viewport.height - 48 - height;
+  const top = Math.max(8, Math.min(64, bottom));
+  let best = Infinity;
+  let position = { left: 8, top: 8 };
+  for (const [sx, sy] of tooltipDirections) {
+    // A diagonal edge can leave no room between the line and its two labels.
+    // Try a slightly wider offset before covering either endpoint's name.
+    const gap = Math.abs(sx) === 2 ? 56 : 16;
+    const left = Math.round(clamp(x - width / 2 + Math.sign(sx) * (width / 2 + gap), 8, right));
+    const t = Math.round(clamp(y - height / 2 + sy * (height / 2 + 17), top, bottom));
+    const box = { left, top: t, right: left + width, bottom: t + height };
+    const coversAnchor = x > left - 12 && x < box.right + 12 && y > t - 12 && y < box.bottom + 12;
+    let weight = coversAnchor ? 1000 : 0;
+    if (segment && crossesLabel(box, { x: segment.ax, y: segment.ay }, { x: segment.bx, y: segment.by })) weight += 4;
+    for (const label of labels) {
+      if (intersects(box, label)) weight += 1;
+    }
+    if (weight >= best) continue;
+    best = weight;
+    position = { left, top: t };
+    if (weight === 0) break;
+  }
+  return position;
 }
 
 /** Index even the unlabeled dots. A name only needs to check two or three horizontal bands. */
@@ -49,11 +86,12 @@ export function shortSpaceTitle(title: string): string {
 interface Adjacency {
   indexById: ReadonlyMap<string, number>;
   neighbors: readonly (readonly number[])[];
+  edges?: readonly { from: number; to: number }[];
 }
 
 /** With a gap around the box, the directed segment should pass to one side
  * of all four corners. Exclude segments which end before reaching the box. */
-function crossesLabel(box: Box, a: ProjectedNode, b: ProjectedNode): boolean {
+function crossesLabel(box: Box, a: Pick<ProjectedNode, "x" | "y">, b: Pick<ProjectedNode, "x" | "y">): boolean {
   const x = (box.left + box.right) / 2;
   const y = (box.top + box.bottom) / 2;
   const w = (box.right - box.left) / 2 + 2;
@@ -75,7 +113,7 @@ export function planSpaceLabels(input: LabelPlanInput, previous: ReadonlyMap<str
   const occupied: Box[] = [];
   const top = input.inset.top;
   const bottom = height - input.inset.bottom;
-  if (width < 32 || bottom - top < 24) return { placements, sides };
+  if (width < 32 || bottom - top < 26) return { placements, sides };
   const hitsDot = indexDots(nodes);
   const all = input.density === "all";
   let normals = input.density === "related" ? 0 : Math.min(labelBudget(width, height), labelCap(width));
@@ -88,14 +126,22 @@ export function planSpaceLabels(input: LabelPlanInput, previous: ReadonlyMap<str
   const center = focus && graph ? graph.indexById.get(focus.id) : undefined;
   const active = center === undefined ? undefined : nodes[center];
   const spokes = center === undefined ? undefined : graph?.neighbors[center]?.slice(0, 48);
+  // On smaller graphs also avoid unrelated edges in the background. Keep
+  // the work per label bounded on large graphs and while rotating a hub.
+  const paths = graph?.edges && graph.edges.length <= 72 ? graph.edges : undefined;
   for (const c of ordered) {
     const selected = c.tone === "selected";
     const forced = selected || c.forced;
     if (sides.has(c.id) || (!forced && !all && (c.important ? related : normals) <= 0)) continue;
     if (c.x < 0 || c.x > width || c.y < 0 || c.y > height) continue;
-    const w = Math.min(width - 16, 236, Math.ceil(input.measure(c.text, c.font, c.weight)) + (selected ? 20 : 6));
-    const h = selected ? 24 : 18;
-    const gap = c.radius + (selected ? 9 : 6);
+    // Hover should not change the hit area or push the name to the other
+    // side of the dot. Keep label metrics stable for both passive states.
+    const font = selected ? 13.5 : width < 385 ? 12 : 13;
+    const weight = selected ? 650 : 500;
+    const limit = selected ? 236 : clamp(width * 0.45, 100, 222);
+    const w = Math.min(width - 16, limit, Math.ceil(input.measure(c.text, font, weight)) + (selected ? 22 : 10));
+    const h = selected ? 26 : 20;
+    const gap = c.radius + (selected ? 10 : 5);
     const last = previous.get(c.id);
     const index = graph?.indexById.get(c.id) ?? -1;
     const origin = nodes[index];
@@ -109,7 +155,7 @@ export function planSpaceLabels(input: LabelPlanInput, previous: ReadonlyMap<str
       if (i === last) continue;
       const dir = i === -1 ? last! : i;
       const [sx, sy] = directions[dir]!;
-      const distance = sx && sy ? Math.ceil(gap / Math.SQRT2) : gap;
+      const distance = sx && sy ? Math.max(c.radius + 4, Math.ceil(gap / Math.SQRT2)) : gap;
       const x = c.x - w / 2 + sx * (w / 2 + distance);
       const y = c.y - h / 2 + sy * (h / 2 + distance);
       const left = Math.round(clamp(x, 8, width - w - 8));
@@ -137,6 +183,14 @@ export function planSpaceLabels(input: LabelPlanInput, previous: ReadonlyMap<str
           if (score >= best || score >= 12) break;
         }
       }
+      if (paths && score < best) {
+        for (const { from, to } of paths) {
+          if (from === index || to === index || from === center || to === center) continue;
+          const a = nodes[from], b = nodes[to];
+          if (a?.visible && b?.visible && crossesLabel(box, a, b)) score += 0.5;
+          if (score >= best || score >= 12) break;
+        }
+      }
       if (score >= best) continue;
       best = score;
       fallback = box;
@@ -146,13 +200,16 @@ export function planSpaceLabels(input: LabelPlanInput, previous: ReadonlyMap<str
     if (!fallback && forced) {
       const left = clamp(c.x - w / 2, 8, width - w - 8);
       const t = clamp(c.y < top + h + gap ? c.y + gap : c.y - gap - h, top, bottom - h);
-      fallback = { left, top: t, right: left + w, bottom: t + h };
+      const box = { left, top: t, right: left + w, bottom: t + h };
+      if (!occupied.some(other => intersects(box, other))) fallback = box;
     }
-    if (!fallback) continue;
+    // A passive name should not obscure a highlighted relationship if it
+    // cannot fit anywhere else. The dot is still available for direct hover.
+    if (!fallback || (!forced && !all && best >= 3)) continue;
     if (!forced) { if (c.important) related--; else normals--; }
     occupied.push(fallback);
     sides.set(c.id, side);
-    placements.push({ id: c.id, text: c.text, tone: c.tone, font: c.font, weight: c.weight,
+    placements.push({ id: c.id, text: c.text, tone: c.tone, font, weight,
       x: fallback.left + w / 2, y: fallback.bottom });
   }
   return { placements, sides };

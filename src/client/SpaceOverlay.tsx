@@ -3,6 +3,7 @@ import type { EdgeHoverInfo, HoverInfo } from "../vendor/upstream/graph3d/engine
 import type { LayoutStatusDetail } from "../vendor/upstream/graph3d/layoutClient.ts";
 import type { LayoutStatus } from "../vendor/upstream/graph3d/types.ts";
 import { isFlatGraph } from "./space-flat.ts";
+import { placeSpaceTooltip } from "./space-labels.ts";
 import { UiIcon } from "./PanelDetails.tsx";
 import type { makeTranslator } from "./card-model.ts";
 
@@ -27,23 +28,26 @@ function SpaceTooltip({ t, item }: { t: SpaceTranslator; item: HoverInfo | EdgeH
     const host = tip?.parentElement;
     if (!tip || !host) return;
     const position = () => {
-      const maxX = host.clientWidth - tip.offsetWidth - 8;
-      const maxY = host.clientHeight - tip.offsetHeight - 8;
-      const x = item.x + 15 > maxX ? item.x - 15 - tip.offsetWidth : item.x + 15;
-      const y = item.y + 18 > maxY - 38 ? item.y - 18 - tip.offsetHeight : item.y + 18;
-      tip.style.left = Math.round(Math.max(8, Math.min(x, maxX))) + "px";
-      tip.style.top = Math.round(Math.min(maxY, Math.max(Math.min(62, maxY), y))) + "px";
+      const frame = host.getBoundingClientRect();
+      const labels = Array.from(host.querySelectorAll(".universe-label:not([hidden])"), el => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left - frame.left, top: r.top - frame.top, right: r.right - frame.left, bottom: r.bottom - frame.top };
+      });
+      const { left, top } = placeSpaceTooltip(item, frame, { width: tip.offsetWidth, height: tip.offsetHeight }, labels);
+      tip.style.left = left + "px";
+      tip.style.top = top + "px";
     };
     position();
     const observer = new ResizeObserver(position);
     observer.observe(host);
     observer.observe(tip);
     return () => observer.disconnect();
-  }, [item.x, item.y]);
+  }, [item]);
   return "title" in item ? (
     <div ref={ref} className="universe-tooltip" data-understood={item.status === "done"} role="tooltip">
       <strong>{item.title}</strong>
-      <span>{t(item.status === "done" ? "understood" : "notUnderstood")} · {t("spaceLinks", { count: item.degree })}</span>
+      <span><small>{t(item.status === "done" ? "understood" : "notUnderstood")}</small>
+        <small><UiIcon name="link" size={13} />{t("spaceLinks", { count: item.degree })}</small></span>
     </div>
   ) : (
     <div ref={ref} className="universe-tooltip is-edge" data-edge-tooltip={item.id} role="tooltip">

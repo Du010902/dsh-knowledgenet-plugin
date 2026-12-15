@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
 import type {
   NodeQuestion, NodeQuestionList, NoteQuestionSource, QuestionGroup, QuestionGroupSource, QuestionSource,
 } from "../shared/node-questions.ts";
@@ -52,6 +52,7 @@ export function NodeQuestions(props: {
   const [refresh, setRefresh] = useState(0);
   /** 折叠的一级（面板内的临时状态 ✓；重新打开面板恢复展开 ✓） */
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [pendingOnly, setPendingOnly] = useState(false);
   /** 等用户确认删除的一级 ✓（一级下面可能挂着不少疑问，不能一点就删 ✗） */
   const [pendingDelete, setPendingDelete] = useState<QuestionGroup | null>(null);
   const revision = useRef(0);
@@ -59,10 +60,16 @@ export function NodeQuestions(props: {
   const scope = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement | null>(null);
   const addButton = useRef<HTMLButtonElement | null>(null);
-  const pendingFocus = useRef<{ signal: AbortSignal; neighbor?: Element | null } | null>(null);
+  const pendingFocus = useRef<{ signal: AbortSignal; control?: HTMLElement | null } | null>(null);
+  const composing = useRef(false);
   const reloadAfterWrite = useRef(false);
   const nodeId = props.nodeId;
   const { target, fetcher, root } = props;
+  const focusDraft = () => {
+    const pane = input.current?.closest(".kn-questions");
+    if (pane) pane.scrollTop = 0;
+    input.current?.focus({ preventScroll: true });
+  };
 
   useEffect(() => {
     const abort = new AbortController();
@@ -87,7 +94,10 @@ export function NodeQuestions(props: {
     if (inFlight.current) reloadAfterWrite.current = true;
     else setRefresh((value) => value + 1);
   }) : undefined, [root, nodeId]);
-  useEffect(() => { if (draft) input.current?.focus(); }, [draft?.id]);
+  useEffect(() => {
+    composing.current = false;
+    if (draft) focusDraft();
+  }, [draft?.id]);
 
   // 等 React 提交新列表并恢复按钮后再补位。用户已回到正文或其他控件时保留新焦点。
   useLayoutEffect(() => {
@@ -98,8 +108,8 @@ export function NodeQuestions(props: {
     if (pending.signal.aborted || !add?.isConnected) return;
     const doc = add.ownerDocument;
     if (doc.activeElement && doc.activeElement !== doc.body) return;
-    const next = pending.neighbor?.isConnected ? pending.neighbor.querySelector<HTMLButtonElement>(".kn-question-actions") : null;
-    (next ?? add).focus();
+    const next = pending.control;
+    (next?.isConnected && !next.closest("[inert]") ? next : add).focus();
   }, [busy, list]);
 
   async function run(action: (signal: AbortSignal) => Promise<void>): Promise<void> {
@@ -165,7 +175,7 @@ export function NodeQuestions(props: {
       .flatMap((node) => [node.title, ...(node.aliases ?? [])]).map(searchKey));
   }, [nodeId, props.graph]);
   // 一次遍历保留原始顺序。旧数据和缺失分组的条目仍可在“未分组”里找到。
-  const { grouped, ungrouped } = useMemo(() => {
+  const { grouped, ungrouped, doneCount, ungroupedDone, ungroupedTotal } = useMemo(() => {
     const buckets = new Map<string, NodeQuestion[]>();
     const grouped = list.groups.map(group => {
       const items: NodeQuestion[] = [];
@@ -177,8 +187,19 @@ export function NodeQuestions(props: {
       const bucket = item.groupId ? buckets.get(item.groupId) : undefined;
       (bucket ?? ungrouped).push(item);
     }
-    return { grouped, ungrouped };
-  }, [list]);
+    const visible = (items: NodeQuestion[]) => pendingOnly ? items.filter(item => !item.processed) : items;
+    return {
+      grouped: grouped.map(({ group, items }) => ({
+        group, items, done: items.filter(item => item.processed).length, shown: visible(items),
+      })).filter(({ group, shown }) => !pendingOnly || !group.processed || shown.length > 0),
+      ungrouped: visible(ungrouped),
+      ungroupedTotal: ungrouped.length,
+      ungroupedDone: ungrouped.filter(item => item.processed).length,
+      doneCount: list.questions.filter(item => item.processed).length,
+    };
+  }, [list, pendingOnly]);
+  const total = list.questions.length;
+  const progress = t("questionGroupProgress", { done: doneCount, total });
   const toggleCollapsed = (id: string): void => {
     setCollapsed((current) => {
       const next = new Set(current);
@@ -191,7 +212,18 @@ export function NodeQuestions(props: {
   /** 一行二级疑问 ✓（组内 / 未分组共用 ✓） */
   const questionRow = (item: NodeQuestion): ReactNode => (
     <QuestionRow key={item.id} item={item} busy={busy} linked={linkedTitles.has(searchKey(item.title))} t={t}
-      onToggle={(processed) => { void run((signal) => update({ kind: "set-node-question-processed", nodeId, questionId: item.id, processed }, signal).then(() => undefined)); }}
+      onToggle={(processed, control) => {
+        // Filtering a completed item removes its input. Keep keyboard review
+        // in the same group unless the user has already returned to the note.
+        const row = control.closest("li");
+        const neighbor = row?.nextElementSibling ?? row?.previousElementSibling;
+        const next = neighbor?.querySelector<HTMLInputElement>("input")
+          ?? row?.closest(".kn-question-group")?.querySelector<HTMLInputElement>(".kn-question-group-check input");
+        void run(async signal => {
+          await update({ kind: "set-node-question-processed", nodeId, questionId: item.id, processed }, signal);
+          pendingFocus.current = { signal, control: pendingOnly && processed ? next ?? null : control };
+        });
+      }}
       onLocate={() => {
         const source = item.source;
         if (source) void run(async (signal) => { await props.onLocate({ ...item, source }, signal); });
@@ -201,7 +233,7 @@ export function NodeQuestions(props: {
         const neighbor = row.nextElementSibling ?? row.previousElementSibling;
         void run(async (signal) => {
           await update({ kind: "delete-node-question", nodeId, questionId: item.id }, signal);
-          pendingFocus.current = { signal, neighbor };
+          pendingFocus.current = { signal, control: neighbor?.querySelector<HTMLButtonElement>(".kn-question-actions") ?? null };
         });
       }}
     />
@@ -219,17 +251,29 @@ export function NodeQuestions(props: {
         addButton.current?.focus();
       } else props.onClose();
     }}>
-    <div className="kn-questions-head">
-      <strong><UiIcon name="questions" />{t("questions")}</strong>
-      <button type="button" ref={addButton} disabled={busy} onClick={() => {
-        if (draft) input.current?.focus();
-        else setDraft({ id: crypto.randomUUID(), title: "", groupTitle: props.nodeTitle });
-      }}><UiIcon name="plus" size={14} />{t("questionNew")}</button>
-      <small>{t("questionHelp")}</small>
+    <div className="kn-review-head">
+      <div className="kn-questions-head">
+        <strong title={t("questionHelp")}><UiIcon name="questions" />{t("questions")}</strong>
+        <button type="button" ref={addButton} disabled={busy} onClick={() => {
+          if (draft) focusDraft();
+          else setDraft({ id: crypto.randomUUID(), title: "", groupTitle: props.nodeTitle });
+        }}><UiIcon name="plus" size={14} />{t("questionNew")}</button>
+      </div>
+      {total > 0 && !draft && <div className="kn-review-progress">
+        <progress value={doneCount} max={total} aria-label={progress} title={progress} />
+        <small title={progress}>{doneCount}/{total}</small>
+        <button type="button" disabled={busy} aria-pressed={pendingOnly}
+          onClick={() => setPendingOnly(value => !value)}>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"
+            strokeLinecap="round" aria-hidden="true"><path d="M2 4h12M4 8h8M6.5 12h3" /></svg>
+          {t("questionPendingOnly")}
+        </button>
+      </div>}
     </div>
-    {draft ? <form className="kn-question-form" onSubmit={(event) => {
+    {draft ? <form className="kn-question-form" onCompositionStart={() => { composing.current = true; }}
+      onCompositionEnd={() => { composing.current = false; }} onSubmit={(event) => {
       event.preventDefault();
-      if (!draft.title.trim()) return;
+      if (composing.current || !draft.title.trim()) return;
       const groupTitle = (draft.groupTitle ?? props.nodeTitle).trim().slice(0, 120);
       void run(async (signal) => {
         const result = await update({
@@ -247,9 +291,8 @@ export function NodeQuestions(props: {
       {draft.source ? <small>{props.nodeTitle} · {t(questionSourceLabel(draft.source))}</small> : null}
       <label>{t("questionTitle")}<input ref={input} value={draft.title} maxLength={120} required disabled={busy}
         onChange={(event) => setDraft({ ...draft, title: event.target.value })} /></label>
-      <label>{t("questionParentTitle")}<input value={draft.groupTitle ?? props.nodeTitle} maxLength={120} disabled={busy}
+      <label title={t("questionParentHint")}>{t("questionParentTitle")}<input value={draft.groupTitle ?? props.nodeTitle} maxLength={120} disabled={busy}
         onChange={(event) => setDraft({ ...draft, groupTitle: event.target.value })} /></label>
-      <small>{t("questionParentHint")}</small>
       <div>
         <button type="button" disabled={busy} onClick={() => { setDraft(null); addButton.current?.focus(); }}>{t("questionCancel")}</button>
         <button type="submit" disabled={busy || !draft.title.trim()}>{t("questionAdd")}</button>
@@ -260,11 +303,13 @@ export function NodeQuestions(props: {
       <button type="button" disabled={busy} onClick={() => setRefresh((value) => value + 1)}>{t("questionRetry")}</button>
     </div> : null}
     {grouped.length === 0 && ungrouped.length === 0 ? (
-      loadError ? null : <p role="status">{t(loading ? "questionLoading" : "questionEmpty")}</p>
+      loadError || draft ? null : <p role="status">
+        <UiIcon name={pendingOnly && total ? "check" : "questions"} size={24} />
+        {loading ? t("questionLoading") : pendingOnly && total ? progress : <>{t("questionEmpty")}<small>{t("questionHelp")}</small></>}
+      </p>
     ) : (
       <>
-        {grouped.map(({ group, items }) => {
-          const done = items.filter((item) => item.processed).length;
+        {grouped.map(({ group, items, done, shown }) => {
           const title = group.title === "" ? t("questionTurnUntitled") : group.title;
           const isCollapsed = collapsed.has(group.id);
           const nudge = items.length > 0 && done === items.length && !group.processed;
@@ -277,7 +322,10 @@ export function NodeQuestions(props: {
                 <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
               </button>
               <button type="button" className="kn-question-group-title" title={`${t(questionGroupSourceLabel(group.source))} · ${title}`}
-                onClick={() => props.onOpenGroup(group.source)}>{title}</button>
+                onClick={() => props.onOpenGroup(group.source)}>
+                <UiIcon name={group.source.kind === "chat" ? "chat" : group.source.kind === "file" ? "link" : "note"} size={14} />
+                <span>{title}</span>
+              </button>
               <small className="kn-question-group-progress"
                 aria-label={t("questionGroupProgress", { done, total: items.length })}>
                 {items.length > 0 ? <svg width="12" height="12" viewBox="0 0 12 12" fill="none" strokeWidth="1.7" aria-hidden="true">
@@ -298,7 +346,7 @@ export function NodeQuestions(props: {
               {...(isCollapsed ? { inert: "" } : {})}>
               <div className="kn-question-group-body">
                 {items.length === 0 ? <div className="kn-question-group-empty">{t("questionGroupEmpty")}</div>
-                  : <ul aria-label={title}>{items.map(questionRow)}</ul>}
+                  : shown.length > 0 ? <ul aria-label={title}>{shown.map(questionRow)}</ul> : null}
               </div>
             </div>
           </div>;
@@ -307,7 +355,7 @@ export function NodeQuestions(props: {
           <div className="kn-question-group-head kn-question-ungrouped-head">
             <span className="kn-question-group-title">{t("questionUngrouped")}</span>
             <small className="kn-question-group-progress"
-              aria-label={t("questionGroupProgress", { done: ungrouped.filter((item) => item.processed).length, total: ungrouped.length })}>{ungrouped.filter((item) => item.processed).length}/{ungrouped.length}</small>
+              aria-label={t("questionGroupProgress", { done: ungroupedDone, total: ungroupedTotal })}>{ungroupedDone}/{ungroupedTotal}</small>
           </div>
           <div className="kn-question-group-body"><ul aria-label={t("questionUngrouped")}>{ungrouped.map(questionRow)}</ul></div>
         </div> : null}
@@ -328,6 +376,24 @@ export function NodeQuestions(props: {
   </section>;
 }
 
+function moveInMenu(event: KeyboardEvent<HTMLElement>): void {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+  const trigger = event.currentTarget.matches(".kn-question-actions");
+  const keys = trigger ? ["ArrowDown", "ArrowUp"] : ["ArrowDown", "ArrowUp", "Home", "End"];
+  if (!keys.includes(event.key)) return;
+  const menu = trigger ? event.currentTarget.nextElementSibling : event.currentTarget;
+  if (!(menu instanceof HTMLElement)) return;
+  const options = Array.from(menu.querySelectorAll<HTMLButtonElement>("button:enabled"));
+  if (!options.length) return;
+  event.preventDefault();
+  if (trigger && !menu.matches(":popover-open")) event.currentTarget.click();
+  const index = options.findIndex(button => button === event.target);
+  const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1
+    : event.key === "ArrowDown" ? (index + 1) % options.length
+    : index <= 0 ? options.length - 1 : index - 1;
+  options[next]?.focus();
+}
+
 /** 一级行尾的 ⋯ 菜单 ✓（定位来源 / 删除整级 ✓；都做在 popover 里，和二级行一致 ✓） */
 function GroupActions({ t, group, busy, count, onLocate, onDelete }: {
   group: QuestionGroup; busy: boolean; count: number; t: ReturnType<typeof makeTranslator>;
@@ -341,14 +407,14 @@ function GroupActions({ t, group, busy, count, onLocate, onDelete }: {
   const title = group.title === "" ? t("questionTurnUntitled") : group.title;
   return <>
     <button type="button" className="kn-question-actions kn-question-group-actions" {...{ popovertarget: id }}
-      aria-label={t("questionGroupActions", { title })} disabled={busy}>
+      aria-label={t("questionGroupActions", { title })} disabled={busy} onKeyDown={moveInMenu}>
       <MoreIcon />
     </button>
-    <div id={id} {...{ popover: "auto" }} className="kn-question-menu" role="group" aria-label={t("questionGroupActions", { title })}>
+    <div id={id} {...{ popover: "auto" }} className="kn-question-menu" role="group" aria-label={t("questionGroupActions", { title })} onKeyDown={moveInMenu}>
       <button type="button" disabled={busy}
-        onClick={(event) => choose(onLocate, event.currentTarget.closest(".kn-question-menu"))}>{t("questionGroupLocate")}</button>
+        onClick={(event) => choose(onLocate, event.currentTarget.closest(".kn-question-menu"))}><UiIcon name="arrow" size={15} />{t("questionGroupLocate")}</button>
       <hr /><button type="button" className="kn-question-delete" disabled={busy}
-        onClick={(event) => choose(onDelete, event.currentTarget.closest(".kn-question-menu"))}>{t("questionGroupDelete", { count })}</button>
+        onClick={(event) => choose(onDelete, event.currentTarget.closest(".kn-question-menu"))}><UiIcon name="trash" size={15} />{t("questionGroupDelete", { count })}</button>
     </div>
   </>;
 }
@@ -361,7 +427,7 @@ function MoreIcon(): ReactNode {
 
 function QuestionRow({ item, busy, linked, t, onToggle, onLocate, onPromote, onDelete }: {
   item: NodeQuestion; busy: boolean; linked: boolean; t: ReturnType<typeof makeTranslator>;
-  onToggle(processed: boolean): void; onLocate(): void; onPromote(): void; onDelete(row: HTMLElement): void;
+  onToggle(processed: boolean, control: HTMLInputElement): void; onLocate(): void; onPromote(): void; onDelete(row: HTMLElement): void;
 }): ReactNode {
   const id = useId();
   const row = useRef<HTMLLIElement>(null);
@@ -369,16 +435,16 @@ function QuestionRow({ item, busy, linked, t, onToggle, onLocate, onPromote, onD
   const choose = (action: () => void) => { menu.current?.hidePopover(); action(); };
   return <li className="kn-question-row" ref={row}>
     <label><input type="checkbox" aria-label={t("questionProcessed", { title: item.title })} checked={item.processed} disabled={busy}
-      onChange={(event) => onToggle(event.target.checked)} /><span>{item.title}</span></label>
-    <button type="button" className="kn-question-actions" {...{ popovertarget: id }} aria-label={t("questionActions", { title: item.title })} disabled={busy}>
+      onChange={(event) => onToggle(event.target.checked, event.target)} /><span>{item.title}</span></label>
+    <button type="button" className="kn-question-actions" {...{ popovertarget: id }} aria-label={t("questionActions", { title: item.title })} disabled={busy} onKeyDown={moveInMenu}>
       <MoreIcon />
     </button>
-    <div ref={menu} id={id} {...{ popover: "auto" }} className="kn-question-menu" role="group" aria-label={t("questionActions", { title: item.title })}>
+    <div ref={menu} id={id} {...{ popover: "auto" }} className="kn-question-menu" role="group" aria-label={t("questionActions", { title: item.title })} onKeyDown={moveInMenu}>
       <button type="button" disabled={!item.source || busy} onClick={() => choose(onLocate)}>
-        {t("questionLocate")}<small>{item.source?.kind === "file" ? item.source.path : t(questionSourceLabel(item.source))}</small>
+        <UiIcon name="arrow" size={15} />{t("questionLocate")}<small>{item.source?.kind === "file" ? item.source.path : t(questionSourceLabel(item.source))}</small>
       </button>
-      <button type="button" disabled={linked || busy} onClick={() => choose(onPromote)}>{t("questionPromote")}</button>
-      <hr /><button type="button" className="kn-question-delete" disabled={busy} onClick={() => choose(() => { if (row.current) onDelete(row.current); })}>{t("questionDelete")}</button>
+      <button type="button" disabled={linked || busy} onClick={() => choose(onPromote)}><UiIcon name="pre" size={15} />{t("questionPromote")}</button>
+      <hr /><button type="button" className="kn-question-delete" disabled={busy} onClick={() => choose(() => { if (row.current) onDelete(row.current); })}><UiIcon name="trash" size={15} />{t("questionDelete")}</button>
     </div>
   </li>;
 }

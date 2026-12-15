@@ -124,6 +124,7 @@ export interface InteriorNavigationOptions {
 
 interface PointerState {
   id: number;
+  labelId: string | undefined;
   startX: number;
   startY: number;
   moved: boolean;
@@ -151,6 +152,12 @@ function isControl(event: MouseEvent): boolean {
   return Boolean((event.target as Element | null)?.closest?.(
     "button, input, select, textarea, a[href], [contenteditable=true], [role=button]",
   ));
+}
+
+/** The text spans are recycled on every frame. Remember the visible id,
+ * never the DOM slot, when a press starts or a hover is queued. */
+function spaceLabelId(event: MouseEvent): string | undefined {
+  return (event.target as HTMLElement | null)?.dataset?.knLabelId;
 }
 
 export class InteriorNavigation {
@@ -192,7 +199,7 @@ export class InteriorNavigation {
   private hover: number | null = null;
   private hoverEdge: number | null = null;
   private hoverFrame: number | null = null;
-  private hoverPoint: { clientX: number; clientY: number } | null = null;
+  private hoverPoint: { clientX: number; clientY: number; labelId: string | undefined } | null = null;
   private viewport: Viewport = { width: 800, height: 600 };
   /** 用户是否已经自己操作过相机：操作过就**冻结球心** ✓ */
   private userInteracted = false;
@@ -916,6 +923,7 @@ export class InteriorNavigation {
     this.spinGain = null;
     this.pointer = {
       id: event.pointerId,
+      labelId: spaceLabelId(event),
       startX: point.x,
       startY: point.y,
       moved: false,
@@ -1003,7 +1011,7 @@ export class InteriorNavigation {
       return;
     }
     // 命中测试会遍历节点和连线。每帧只测最后一个位置，点击与拖动仍同步响应。
-    this.hoverPoint = { clientX: event.clientX, clientY: event.clientY };
+    this.hoverPoint = { clientX: event.clientX, clientY: event.clientY, labelId: spaceLabelId(event) };
     if (this.hoverFrame !== null) return;
     if (typeof window.requestAnimationFrame === "function") {
       this.hoverFrame = window.requestAnimationFrame(this.flushHover);
@@ -1081,8 +1089,14 @@ export class InteriorNavigation {
     };
   }
 
-  private hitTest(x: number, y: number): ContextHit {
+  private hitTest(x: number, y: number, labelId: string | undefined): ContextHit {
     const projected = this.options.getProjected();
+    if (labelId !== undefined) {
+      const label = projected.find(node => node.id === labelId && node.visible);
+      if (label) return { kind: "node", index: label.index };
+      // Never activate an unrelated edge behind a name that disappeared.
+      return { kind: "canvas" };
+    }
     const node = pickNode(projected, x, y);
     if (node !== null) return { kind: "node", index: node };
     const edges = this.options.getEdges();
@@ -1105,7 +1119,7 @@ export class InteriorNavigation {
     this.hoverPoint = null;
     if (!pending || this.disposed || this.pointer !== null) return;
     const point = this.local(pending);
-    const hit = this.hitTest(point.x, point.y);
+    const hit = this.hitTest(point.x, point.y, pending.labelId);
     this.setHover(hit.kind === "node" ? hit.index : null);
     this.setEdgeHover(hit.kind === "edge" ? hit.index : null);
   };
@@ -1135,7 +1149,8 @@ export class InteriorNavigation {
       return;
     }
     if (isControl(event)) return;
-    const hit = this.hitTest(point.x, point.y);
+    const hit = this.hitTest(point.x, point.y, pointer.labelId);
+    if (pointer.labelId !== undefined && hit.kind !== "node") return;
     if (hit.kind === "node") {
       this.options.onSelect(hit.index);
       this.options.onSelectEdge?.(null);
@@ -1169,7 +1184,7 @@ export class InteriorNavigation {
   private onDoubleClick = (event: MouseEvent): void => {
     if (this.suppressClick || isControl(event)) return;
     const point = this.local(event);
-    const hit = this.hitTest(point.x, point.y);
+    const hit = this.hitTest(point.x, point.y, spaceLabelId(event));
     if (hit.kind === "edge") {
       this.options.onSelectEdge?.(hit.index);
       return;
@@ -1182,7 +1197,7 @@ export class InteriorNavigation {
     if (isControl(event)) return;
     event.preventDefault();
     const point = this.local(event);
-    const hit = this.hitTest(point.x, point.y);
+    const hit = this.hitTest(point.x, point.y, spaceLabelId(event));
     if (hit.kind === "node") this.options.onSelect(hit.index);
     if (hit.kind === "edge") this.options.onSelectEdge?.(hit.index);
     this.cancelPointer();

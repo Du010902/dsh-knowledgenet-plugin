@@ -401,6 +401,10 @@ const SPACE_LABEL_SUBSTITUTIONS = [
     'import { planSpaceLabels, shortSpaceTitle } from "../../../client/space-labels.ts";'],
   ["private retained = new Set<string>();", "private retained = new Map<string, number>();"],
   ["const plan = planLabels(", "const plan = planSpaceLabels("],
+  ["slot.element.textContent = placement.text;",
+    "slot.element.textContent = placement.text;\n        slot.element.dataset.knLabelId = placement.id;"],
+  ['from: this.graph.titles[edge.from] ?? "",',
+    'from: this.graph.titles[edge.from] ?? "",\n      segment: a && b ? { ax: a.x, ay: a.y, bx: b.x, by: b.y } : undefined,'],
   ["      this.retained,\n    );", "      this.retained, projected, graph,\n    );"],
   ["font: isSelected ? 14 : important ? 12 : 11,", "font: isSelected ? 13 : important ? 12.5 : 12,"],
   ["this.retained = new Set(plan.placements.map((placement) => placement.id));", "this.retained = plan.sides;"],
@@ -1670,7 +1674,8 @@ if (typeof rolldown !== "function") {
   throw new Error("rolldown 导出里没有 rolldown() 工厂函数，版本可能不兼容");
 }
 
-const panelCss = await readFile(path.join(PLUGIN, "src/client/panel.css"), "utf8");
+const panelCss = (await Promise.all(["panel.css", "space-view.css", "note-panels.css", "note-outline.css"]
+  .map(name => readFile(path.join(PLUGIN, "src/client", name), "utf8")))).join("\n");
 const graphCss = await readFile(path.join(UPSTREAM, "styles/graph.css"), "utf8");
 /* 富文本编辑器（Milkdown/Crepe）的样式 + KaTeX 字体，见下面 readEditorCss ✓ */
 const editorCss = await readEditorCss();

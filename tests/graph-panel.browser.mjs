@@ -79,6 +79,89 @@ test("space hints match the scene, search returns keyboard focus and the note is
   assert.equal(await canvas.evaluate(el => el.closest(".kn-graph-stage").inert), false);
 });
 
+test("graph keyboard search, composition and the create shortcut keep their focus inside the panel", async t => {
+  const page = await panel(t);
+  const canvas = page.locator(".universe");
+  const search = page.locator(".kn-search-field");
+  await canvas.press("/");
+  await search.waitFor();
+  assert.ok(await search.evaluate(el => el === el.getRootNode().activeElement));
+  await search.dispatchEvent("compositionstart");
+  await search.fill("topic");
+  assert.equal(await page.locator(".kn-search-list").count(), 0);
+  await search.dispatchEvent("compositionend");
+  await search.press("PageDown");
+  assert.match(await search.getAttribute("aria-activedescendant"), /-7$/);
+  await search.press("PageUp");
+  assert.match(await search.getAttribute("aria-activedescendant"), /-0$/);
+  await search.press("Escape");
+  await search.press("Escape");
+  assert.ok(await canvas.evaluate(el => el === el.getRootNode().activeElement));
+  const shortcut = page.locator(".kn-quick-create");
+  await shortcut.press("Enter");
+  await page.locator(".kn-prompt-input").press("Escape");
+  await shortcut.evaluate(el => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  assert.ok(await shortcut.evaluate(el => el === el.getRootNode().activeElement));
+  assert.equal(await page.evaluate(() => window.requests.some(req => req.kind === "create-node")), false);
+});
+
+test("outline tracks duplicate and edited headings, docks only when space permits and jumps without editing", async t => {
+  const page = await panel(t);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.evaluate(() => {
+    document.getElementById("app").style.width = "1200px";
+    const rows = Array.from({length:12}, (_, i) => "第 " + (i + 1) + " 个自然段。");
+    const text = ["# 计划", "## 同名", ...rows, "> ### 子标题", "## 同名", ...rows,
+      "## 附注", "参考资料", "## 结论", "回顾"].join("\n\n");
+    window.respond = req => req.kind === "read-node-document"
+      ? {ok:true,document:{nodeId:req.nodeId,title:"计划",text,path:"Nodes/A.md",hash:"v1",revision:1}} : null;
+  });
+  await page.locator(".kn-sel-edit").click();
+  const editor = page.locator(".kn-editor");
+  const body = editor.locator(".kn-editor-body");
+  const toggle = editor.locator(".kn-outline-toggle");
+  const nav = editor.locator(".kn-outline");
+  await editor.locator('.kn-outline[data-docked="true"]').waitFor();
+  assert.equal(await nav.locator("button").count(), 6);
+  const duplicate = editor.locator(".ProseMirror h2").filter({hasText:"同名"});
+  await nav.getByRole("button", {name:"同名",exact:true}).last().click();
+  await duplicate.last().evaluate(el => {
+    if (Math.abs(el.getBoundingClientRect().top - el.closest(".kn-editor-body").getBoundingClientRect().top - 24) > 2)
+      throw new Error("did not land on the exact second heading");
+  });
+  assert.equal(await editor.getAttribute("data-dirty"),"false");
+  await page.keyboard.insertText("新的");
+  await nav.getByText("新的同名").waitFor();
+  assert.deepEqual(await editor.locator(".ProseMirror h2").allTextContents(), ["同名", "新的同名", "附注", "结论"]);
+  await page.keyboard.press("Control+z");
+  await nav.getByText("新的同名").waitFor({state:"detached"});
+  for (const label of ["附注", "结论", "附注"]) {
+    await nav.getByText(label).click();
+    await body.evaluate(el => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(await nav.locator('[aria-current="location"]').textContent(), label);
+  }
+  await body.evaluate(el => el.scrollTop = 0);
+  await nav.locator('[aria-current="location"]').filter({hasText:"计划"}).waitFor();
+  await editor.locator(".kn-editor-tools > .kn-question-toggle").click();
+  await nav.waitFor({state:"detached"});
+  await editor.locator(".kn-editor-tools > .kn-question-toggle").click();
+  await nav.waitFor();
+  await page.locator("#app").evaluate(el => el.style.width = "320px");
+  await nav.waitFor({state:"detached"});
+  await toggle.press("ArrowDown");
+  await nav.locator("button:focus").waitFor();
+  await page.keyboard.press("End");
+  assert.equal(await nav.locator("button:focus").textContent(), "结论");
+  assert.ok(await nav.evaluate(el => el.getBoundingClientRect().right <= el.closest(".kn-editor").getBoundingClientRect().right));
+  await page.keyboard.press("Escape");
+  assert.ok(await toggle.evaluate(el => el === el.getRootNode().activeElement));
+  await toggle.click();
+  await nav.getByText("子标题").click();
+  await nav.waitFor({state:"detached"});
+  await page.keyboard.insertText("嵌套");
+  assert.equal(await editor.locator(".ProseMirror h3").textContent(), "嵌套子标题");
+});
+
 test("graph search, late DOM focus, dirty switch cancellation, refresh failure and workspace identity", async t => {
   const page = await panel(t);
   const search = page.locator(".kn-search-field");
@@ -207,6 +290,77 @@ test("a late auto-create response from a previous workspace cannot replace the a
   assert.equal(await title.count(), 1);
   assert.equal(await page.locator(".kn-refresh-error, .kn-error").count(), 0);
   assert.equal(await page.evaluate(() => window.requests.filter(r => r.kind === "create-library").length), 1);
+});
+
+test("question actions skip unavailable choices and composing an idea cannot submit a draft", async t => {
+  const page = await panel(t);
+  await page.locator(".kn-sel-edit").click();
+  await page.locator(".kn-editor-tools > .kn-question-toggle").click();
+  const pane = page.locator(".kn-questions");
+  const row = pane.locator(".kn-question-row").first();
+  await row.locator(".kn-question-actions").press("ArrowDown");
+  await row.locator(".kn-question-menu button:focus").waitFor();
+  assert.equal(await row.locator(".kn-question-menu button:focus").textContent(), "创建为前置节点");
+  await page.keyboard.press("End");
+  assert.ok(await row.locator(".kn-question-delete:focus").isVisible());
+  await page.keyboard.press("Escape");
+  await row.locator(".kn-question-menu").waitFor({state:"hidden"});
+  await pane.getByRole("button", {name:"记一条"}).click();
+  const field = pane.locator("form input").first();
+  await field.fill("zhuyili");
+  await field.evaluate(input => {
+    input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles:true }));
+    input.form.requestSubmit();
+    input.dispatchEvent(new CompositionEvent("compositionend", { bubbles:true }));
+  });
+  assert.equal(await page.evaluate(() => window.requests.some(req => req.kind === "add-node-question")), false);
+  assert.equal(await field.inputValue(), "zhuyili");
+});
+
+test("conversation history and prerequisites stay usable from the keyboard in a short sidebar", async t => {
+  const page = await panel(t);
+  await page.evaluate(() => {
+    document.getElementById("app").style.cssText = "width:330px;height:395px";
+    let failed = false;
+    window.respond = req => {
+      if (req.kind !== "node-conversations") return null;
+      if (!failed) { failed = true; return {ok:false,error:{message:"对话暂时不可用"}}; }
+      return {ok:true,root:"D:/A",cwd:"D:/A",conversations:Array.from({length:12},
+        (_, i) => ({sessionId:"same-prefix-chat-" + i, createdAt:Date.now()}))};
+    };
+  });
+  await page.locator(".kn-sel-edit").click();
+  const chat = page.locator(".kn-node-conversations > button");
+  await chat.click();
+  const popup = page.locator(".kn-note-relations-popover");
+  await popup.getByRole("button", {name:"重试"}).click();
+  await popup.locator(".kn-note-relation-item").last().waitFor();
+  const labels = await popup.locator(".kn-note-relation-item > span").allTextContents();
+  assert.equal(new Set(labels).size, 12);
+  const fits = () => popup.evaluate(el => {
+    const editor = el.closest(".kn-editor").getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
+    return rect.bottom <= editor.bottom && rect.left >= editor.left && el.scrollWidth <= el.clientWidth + 1;
+  });
+  assert.ok(await fits());
+  await chat.press("ArrowUp");
+  assert.equal(await popup.locator("button:focus").innerText(), "自述理解");
+  await page.keyboard.press("Escape");
+  await page.locator(".kn-note-relations:not(.kn-node-conversations) > button").first().click();
+  await popup.locator(".kn-note-relations-add").click();
+  const field = popup.locator("input");
+  await field.fill("词向量");
+  await field.dispatchEvent("keydown", {key:"ArrowDown", isComposing:true});
+  assert.ok(await field.evaluate(el => el.getRootNode().activeElement === el));
+  await field.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await fits());
+  assert.equal(await popup.locator(".kn-relation-choice:focus small").textContent(), "词向量-2.md");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => window.requests.some(req => req.kind === "add-prerequisite"));
+  const added = await page.evaluate(() => window.requests.find(req => req.kind === "add-prerequisite"));
+  assert.equal(added.toId, "n2");
+  assert.equal(added.create, false);
 });
 
 test("questions retry without false empty state and keep the draft until explicitly cancelled", async t => {
@@ -422,6 +576,9 @@ test("reduced motion, search highlighting and the empty graph keep keyboard and 
   });
   const illustration = page.locator(".kn-empty-mark");
   await illustration.waitFor();
+  await page.locator(".kn-new-node").click();
+  await page.locator(".kn-prompt-input").press("Escape");
+  await page.locator(".kn-prompt").waitFor({state:"detached"});
   assert.equal(await page.locator(".universe-status:visible, .universe-hint:visible").count(), 0);
   const rect = await illustration.boundingBox();
   await page.mouse.click(rect.x + rect.width / 2, rect.y + rect.height / 2, {button:"right"});
@@ -467,4 +624,29 @@ test("a narrow proposal shows its count without a locale service and distinguish
   await receipt.getByRole("button", {name:"关闭操作提示"}).click();
   await receipt.waitFor({state:"detached"});
   assert.equal(await page.evaluate(() => window.requests.some(r => ["discard-plan","undo-plan"].includes(r.kind))), false);
+});
+
+test("space labels select and open the exact node, and a drag from a name only rotates", async t => {
+  const page = await panel(t);
+  const labels = page.locator(".universe-label[data-kn-label-id]:visible");
+  const target = page.locator(".universe-label[data-kn-label-id=n1]:visible");
+  await target.waitFor();
+  await target.hover();
+  await page.locator(".universe-tooltip strong").filter({hasText:"词向量"}).waitFor();
+  await target.click();
+  await page.locator(".universe-label.is-selected[data-kn-label-id=n1]:visible").waitFor();
+  const next = labels.filter({hasNotText:"词向量"}).first();
+  const box = await next.boundingBox();
+  const [x,y] = [box.x + box.width/2, box.y + box.height/2];
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  await page.mouse.move(x + (x > 230 ? -51 : 51), y + 9, {steps:5});
+  assert.equal(await page.locator(".universe").getAttribute("data-dragging"), "true");
+  await page.mouse.up();
+  assert.equal(await page.locator(".universe-label.is-selected:visible").getAttribute("data-kn-label-id"),"n1");
+  assert.equal(await page.evaluate(() => getSelection().toString()), "");
+  await target.click({button:"right"});
+  await page.locator(".kn-menu-item").filter({hasText:"编辑笔记"}).first().click();
+  await page.locator(".kn-editor .ProseMirror").waitFor();
+  assert.equal(await page.evaluate(() => window.requests.findLast(req => req.kind === "read-node-document")?.nodeId), "n1");
 });

@@ -3,6 +3,8 @@ import type { DocumentTarget } from "./node-document-client.ts";
 import { nodeConversations, PracticeLaunchError, type ConversationRecord, type ConversationState, type NodePractice } from "./node-conversations.ts";
 import { makeTranslator } from "./card-model.ts";
 import { CountLabel, UiIcon } from "./PanelDetails.tsx";
+import { moveInNotePopup, useNotePopupSize } from "./NoteRelations.tsx";
+import { duplicateTitles } from "./node-search.ts";
 
 const LITERAL = { nodeChats: "对话 {count}", nodeChatNew: "打开新对话", nodeChatEmpty: "还没有从此节点打开过对话", nodeChatLoading: "加载中…", nodeChatCreating: "创建中…", nodeChatClose: "关闭对话列表", nodeChatFailed: "操作失败，请重试", nodeChatHint: "只在当前节点记录这些对话", nodeChatArchived: "已归档", nodeChatArchivedHint: "已归档的对话不能在侧栏直接打开：先在左侧栏取消归档" };
 const PRACTICE_ZH = {
@@ -16,10 +18,11 @@ const PRACTICE_ZH = {
 
 /** 侧栏筛选变化后的轮询间隔：筛选值只落在 localStorage 里（宿主没暴露服务），只能这么跟 ✓ */
 const FILTER_POLL_MS = 500;
+const chatTime = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" });
 
 /** Compact node-owned history picker; navigation is delegated to the editor's leave guard. */
 export function NodeConversations(props: { nodeId: string; title?: string; target?: DocumentTarget; t?: unknown; onOpen: (sessionId: string, onError?: (error: unknown) => void) => void }): ReactNode {
-  const t = useMemo(() => makeTranslator(props.t, { ...LITERAL, ...PRACTICE_ZH }), [props.t]);
+  const t = useMemo(() => makeTranslator(props.t, { ...LITERAL, ...PRACTICE_ZH, questionRetry: "重试" }), [props.t]);
   const [items, setItems] = useState<ConversationRecord[]>([]);
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -41,7 +44,9 @@ export function NodeConversations(props: { nodeId: string; title?: string; targe
   const identity = JSON.stringify([root, sessionId, props.nodeId]);
   const current = useRef(identity); current.current = identity;
   const holder = useRef<HTMLDivElement>(null);
+  useNotePopupSize(holder, open);
   const pending = useRef<object | null>(null);
+  const retry = useRef<() => void>();
   useEffect(() => {
     current.current = identity;
     setBusy(false);
@@ -59,21 +64,28 @@ export function NodeConversations(props: { nodeId: string; title?: string; targe
       else if (active) setFilterRevision(value => value + 1);
     });
     const refresh = () => { void reload(); };
+    retry.current = () => { setLoading(true); setListError(""); void reload(); };
     window.addEventListener("focus", refresh);
     void reload();
     return () => { active = false; pending.current = null; if (current.current === identity) current.current = ""; unsubscribe(); window.removeEventListener("focus", refresh); };
   }, [props.nodeId, root, sessionId]);
   useEffect(() => {
     if (!open) return;
-    const outside = (e: PointerEvent) => { if (holder.current && !e.composedPath().includes(holder.current)) setOpen(false); };
+    const outside = (e: PointerEvent | FocusEvent) => { if (holder.current && !e.composedPath().includes(holder.current)) setOpen(false); };
     const escape = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
       e.preventDefault(); e.stopImmediatePropagation();
       holder.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus();
       setOpen(false);
     };
-    document.addEventListener("pointerdown", outside, true); document.addEventListener("keydown", escape, true);
-    return () => { document.removeEventListener("pointerdown", outside, true); document.removeEventListener("keydown", escape, true); };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("focusin", outside, true);
+    document.addEventListener("keydown", escape, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("focusin", outside, true);
+      document.removeEventListener("keydown", escape, true);
+    };
   }, [open]);
   /**
    * 一直盯着侧栏的「筛选会话」（值只落在 localStorage，宿主没有可订阅事件 ✓）。
@@ -135,23 +147,61 @@ export function NodeConversations(props: { nodeId: string; title?: string; targe
   const filter = nodeConversations.archivedFilter();
   const rows = items.flatMap(item => {
     const state: ConversationState = nodeConversations.recordState(item.sessionId, filter);
-    return state === "hide" ? [] : [{ item, archived: state === "archived" }];
+    if (state === "hide") return [];
+    const id = item.sessionId;
+    const label = open ? nodeConversations.title(id).trim() : "";
+    // While the session list loads, a 12-character prefix can describe many
+    // different conversations. Preserve the identifying suffix as well.
+    const title = label && label !== id.slice(0, 12) ? label : id.length <= 22 ? id : id.slice(0, 9) + "…" + id.slice(-8);
+    return [{ item, title, archived: state === "archived" }];
   });
-  return <div className="kn-note-relations kn-node-conversations" ref={holder}>
+  const duplicates = duplicateTitles(rows);
+  const openConversation = (id: string) => {
+    const failed = (cause: unknown) => {
+      if (current.current !== identity) return;
+      setOpen(true);
+      setError(cause instanceof Error ? cause.message : t("nodeChatFailed"));
+    };
+    setError("");
+    setOpen(false);
+    try { props.onOpen(id, failed); } catch (cause) { failed(cause); }
+  };
+  return <div className="kn-note-relations kn-node-conversations" ref={holder} onKeyDown={moveInNotePopup}>
     <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)}>
       <UiIcon name="chat" size={15} /><CountLabel text={t("nodeChats", { count: rows.length })} count={rows.length} />
     </button>
     {open ? <div className="kn-note-relations-popover">
       <div className="kn-note-relations-head">
         <strong><UiIcon name="chat" size={15} />{t("nodeChats", { count: rows.length })}</strong>
-        <button type="button" aria-label={t("nodeChatClose")} onClick={() => setOpen(false)}><UiIcon name="close" /></button>
+        <button type="button" aria-label={t("nodeChatClose")} onClick={() => {
+          holder.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus();
+          setOpen(false);
+        }}><UiIcon name="close" /></button>
       </div>
-      {loading ? <div className="kn-editor-dim">{t("nodeChatLoading")}</div> : rows.length ? rows.map(({ item, archived }) => <button className="kn-note-relation-item" type="button" key={item.sessionId} disabled={busy || archived} title={archived ? t("nodeChatArchivedHint") : undefined} onClick={() => { try { props.onOpen(item.sessionId); setOpen(false); } catch (e) { setError(e instanceof Error ? e.message : t("nodeChatFailed")); } }}><span>{nodeConversations.title(item.sessionId)}</span><small>{new Date(item.createdAt).toLocaleString()}{archived ? ` · ${t("nodeChatArchived")}` : ""}</small></button>) : <div className="kn-editor-dim">{t("nodeChatEmpty")}</div>}
-      {error || listError ? <div className="kn-editor-error" role="alert">{error || listError}</div> : null}
+      <div className="kn-panel-list" aria-busy={loading}>
+        {loading ? <div className="kn-editor-dim" role="status">{t("nodeChatLoading")}</div> : rows.length ? rows.map(({ item, title, archived }) => {
+          const date = new Date(item.createdAt);
+          return <button className="kn-note-relation-item" type="button" key={item.sessionId}
+            disabled={busy || archived} data-archived={archived} title={archived ? t("nodeChatArchivedHint") : title}
+            onClick={() => openConversation(item.sessionId)}>
+            <UiIcon name="chat" size={15} />
+            <span>{title}</span>
+            <small>{Number.isFinite(date.getTime()) && <time dateTime={date.toISOString()}>{chatTime.format(date)}</time>}
+              {duplicates.has(title) && <span title={item.sessionId}>{item.sessionId.slice(-6)}</span>}
+              {archived && <span>{t("nodeChatArchived")}</span>}</small>
+            {!archived && <UiIcon name="arrow" size={14} />}
+          </button>;
+        }) : !listError && <div className="kn-editor-dim" role="status"><UiIcon name="chat" size={21} />{t("nodeChatEmpty")}</div>}
+      </div>
+      {error || listError ? <div className="kn-editor-error" role="alert">{error || listError}
+        {!error && listError && <button type="button" disabled={loading || busy} onClick={() => retry.current?.()}>{t("questionRetry")}</button>}
+      </div> : null}
       <div className="kn-node-chat-hint">{t("nodeChatHint")}</div>
-      <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create(); }}><UiIcon name="plus" />{t(busy ? "nodeChatCreating" : "nodeChatNew")}</button>
-      <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create("quiz"); }}><UiIcon name="quiz" />{t("nodePracticeQuiz")}</button>
-      <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create("explain"); }}><UiIcon name="explain" />{t("nodePracticeExplain")}</button>
+      <div className="kn-chat-options">
+        <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create(); }}><UiIcon name="plus" />{t(busy ? "nodeChatCreating" : "nodeChatNew")}</button>
+        <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create("quiz"); }}><UiIcon name="quiz" />{t("nodePracticeQuiz")}</button>
+        <button type="button" className="kn-note-relations-add" disabled={busy || loading} onClick={() => { void create("explain"); }}><UiIcon name="explain" />{t("nodePracticeExplain")}</button>
+      </div>
     </div> : null}
   </div>;
 }

@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyEvent, type ReactNode } from "react";
 import type { GraphSnapshot } from "../vendor/upstream/data/types.ts";
 import type { DocumentTarget } from "./node-document-client.ts";
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
 import { makeTranslator } from "./card-model.ts";
-import { CountLabel, UiIcon } from "./PanelDetails.tsx";
+import { CountLabel, MatchText, UiIcon } from "./PanelDetails.tsx";
 import { relationAddKeyIntent } from "./relation-add-keyboard.ts";
 import { duplicateTitles, nodeDetail, rankNodes } from "./node-search.ts";
 
@@ -36,6 +36,51 @@ const LITERAL: Record<string, string> = {
    */
   understood: "已理解",
 };
+
+/** A sidebar can be considerably shorter than the viewport containing it. */
+export function useNotePopupSize(host: { current: HTMLDivElement | null }, open: boolean): void {
+  useLayoutEffect(() => {
+    if (!open) return;
+    const popup = host.current?.querySelector<HTMLElement>(".kn-note-relations-popover");
+    const editor = popup?.closest(".kn-editor");
+    const toolbar = popup?.closest(".kn-editor-tools");
+    if (!popup || !editor || !toolbar) return;
+    const measure = () => {
+      const bottom = Math.min(editor.getBoundingClientRect().bottom, window.innerHeight);
+      // Allow for the gap below the toolbar and a small bottom inset.
+      const room = bottom - toolbar.getBoundingClientRect().bottom - 16;
+      popup.style.setProperty("--kn-popup-room", Math.max(72, Math.floor(room)) + "px");
+    };
+    measure();
+    const resize = new ResizeObserver(measure);
+    resize.observe(editor);
+    resize.observe(toolbar);
+    window.addEventListener("resize", measure);
+    return () => {
+      resize.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, [host, open]);
+}
+
+/** Use native button focus, including the search input when backing up from
+ * the first match. Enter then has the same meaning as clicking the focused row. */
+export function moveInNotePopup(event: ReactKeyEvent<HTMLDivElement>): void {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
+    || event.nativeEvent.isComposing || event.keyCode === 229 || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+  const popup = event.currentTarget.querySelector<HTMLElement>(".kn-note-relations-popover");
+  if (!popup) return;
+  const options = Array.from(popup.querySelectorAll<HTMLElement>(
+    "input:enabled, .kn-panel-list button:enabled, .kn-note-relations-add:enabled, .kn-relation-create:enabled",
+  ));
+  if (!options.length) return;
+  const current = options.findIndex(item => item === event.target);
+  const index = event.key === "ArrowDown" ? (current + 1) % options.length
+    : current <= 0 ? options.length - 1 : current - 1;
+  event.preventDefault();
+  event.stopPropagation();
+  options[index]?.focus();
+}
 
 /** 笔记关系查看与添加；边 fromId 指向其前置 toId。 */
 export function NoteRelations(props: {
@@ -93,6 +138,7 @@ export function NoteRelations(props: {
   }, [props.openPrerequisitesRequest]);
   /** 关系面板根节点 ✓（判断"点外面"用 ✓：面板在 shadow DOM 里 ⇒ 要用 composedPath 认领 ✓） */
   const rootRef = useRef<HTMLDivElement | null>(null);
+  useNotePopupSize(rootRef, mode !== null);
   /*
    * **点旁边空白区域 ⇒ 弹窗自动消失** ✓（用户第十三轮要求 ✓）。
    * 面板在 shadow DOM 里 ⇒ 必须用 `composedPath()` + 根节点引用判"里面/外面" ✓
@@ -102,7 +148,7 @@ export function NoteRelations(props: {
   useEffect(() => {
     if (mode === null) return undefined;
     const close = (): void => { setMode(null); setSnippet(""); };
-    const onPointerDown = (event: PointerEvent): void => {
+    const onPointerDown = (event: PointerEvent | FocusEvent): void => {
       const path = typeof event.composedPath === "function" ? event.composedPath() : [];
       const root = rootRef.current;
       if (root !== null && path.includes(root)) return;
@@ -116,9 +162,11 @@ export function NoteRelations(props: {
       close();
     };
     document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("focusin", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("focusin", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [mode]);
@@ -167,7 +215,7 @@ export function NoteRelations(props: {
     } catch (e) { setError(e instanceof Error ? e.message : t("relFailed")); }
     finally { setBusy(false); }
   };
-  return <div className="kn-note-relations" ref={rootRef}>
+  return <div className="kn-note-relations" ref={rootRef} onKeyDown={moveInNotePopup}>
     <button type="button" aria-expanded={mode === "pre" || mode === "add"} onClick={() => { setMode(mode === "pre" ? null : "pre"); setError(""); }}>
       <UiIcon name="pre" size={15} /><CountLabel text={t("relPre", { count: pre.length })} count={pre.length} />
     </button>
@@ -190,7 +238,11 @@ export function NoteRelations(props: {
         <strong><UiIcon name={mode === "depend" ? "depend" : "pre"} size={16} />
           {mode === "add" ? t("relAddTitle") : mode === "pre" ? t("relPreTitle") : t("relDependTitle")}
         </strong>
-        <button type="button" onClick={() => { setMode(null); setSnippet(""); }} aria-label={t("relClose")}><UiIcon name="close" /></button>
+        {mode !== "add" && <small>{items.length}</small>}
+        <button type="button" onClick={() => {
+          rootRef.current?.querySelector<HTMLButtonElement>('button[aria-expanded="true"]')?.focus();
+          setMode(null); setSnippet("");
+        }} aria-label={t("relClose")}><UiIcon name="close" /></button>
       </div>
       {mode === "add" ? <>
         {/*
@@ -200,9 +252,11 @@ export function NoteRelations(props: {
          * 这里只把意图落地：ignore 什么都不做 ✓；consume 只 preventDefault ✓；
          * create 才调与按钮语义相同的 `add(title.trim(), true)` ✓（`add()` 里还会再 trim 一次 ✓）。
          */}
+        <div className="kn-relation-search">
         <input
           aria-label={t("relSearchLabel")}
           placeholder={t("relSearchPlaceholder")}
+          autoComplete="off"
           value={title}
           disabled={busy}
           onChange={e => setTitle(e.target.value)}
@@ -215,15 +269,26 @@ export function NoteRelations(props: {
             });
             if (intent === "ignore") return;
             event.preventDefault();
+            if (event.repeat) return;
             if (intent === "create") void add(title.trim(), true);
           }}
         />
-        {candidates.map(n => <button type="button" className="kn-relation-choice" key={n.id} disabled={busy}
+        </div>
+        {candidates.length > 0 && <div className="kn-panel-list">
+        {candidates.map(n => <button type="button" className="kn-relation-choice" title={n.title} key={n.id} disabled={busy}
           onClick={() => { void add(n.title, false, n.id); }}>
-          <span>{n.title}</span>{duplicates.has(n.title) ? <small>{nodeDetail(n)}</small> : null}
+          <span><UiIcon name="note" size={15} /><span><MatchText text={n.title} query={title} /></span></span>
+          {duplicates.has(n.title) ? <small title={nodeDetail(n)}>{nodeDetail(n)}</small> : null}
+          <UiIcon name="plus" size={14} />
         </button>)}
-        {title.trim() ? <button className="kn-relation-create" type="button" disabled={busy || !title.trim()} onClick={() => { void add(title, true); }}>{busy ? t("relAdding") : t("relCreate", { title: title.trim() })}</button> : null}
+        </div>}
+        {title.trim() ? <button className="kn-relation-create" type="button" disabled={busy || !title.trim()} onClick={() => { void add(title, true); }}>
+          <UiIcon name="plus" size={15} />
+          <span>{busy ? t("relAdding") : t("relCreate", { title: title.trim() })}</span>
+          <UiIcon name="enter" size={14} />
+        </button> : null}
       </> : <>
+        <div className="kn-panel-list">
         {items.length ? items.map(n => (
           /*
            * **列表项是按钮** ✓（原来是 `<div>` ✗ ⇒ 点不动 ✓，用户实测 ✓）：
@@ -251,8 +316,10 @@ export function NoteRelations(props: {
             <UiIcon name="note" size={15} />
             <span className="kn-related-title">{n!.title}{duplicates.has(n.title) ? <small>{nodeDetail(n)}</small> : null}</span>
             {props.understanding?.[n!.id] === true ? <span className="kn-note-relation-understood" aria-hidden="true"><span className="kn-note-relation-understood-dot" />{t("understood")}</span> : null}
+            {props.onOpenNode && <UiIcon name="arrow" size={14} />}
           </button>
-        )) : <div className="kn-editor-dim">{t("relEmpty")}</div>}
+        )) : <div className="kn-editor-dim" role="status"><UiIcon name="link" size={20} />{t("relEmpty")}</div>}
+        </div>
         {/* **「＋ 添加前置」入口** ✓：只在「前置」弹窗里出现 ✓（标题栏不再放它 ✓） */}
         {mode === "pre" ? (
           <button

@@ -88,9 +88,12 @@ async function openEditor(t, width, height = 760, markdown = MARKDOWN) {
 const paragraph = page => page.locator(".kn-editor .ProseMirror p").filter({ hasText: "点积的方差" }).first();
 
 async function showToolbar(page) {
-  await paragraph(page).click();
+  // Select the same unformatted prefix at every width. Selecting the whole
+  // visual line can include the bold and code spans when the editor is wider.
+  await paragraph(page).click({ position: { x: 6, y: 9 } });
   await page.keyboard.press("Home");
-  await page.keyboard.press("Shift+End");
+  for (let i = 0; i < 5; i++) await page.keyboard.press("Shift+ArrowRight");
+  assert.equal(await page.evaluate(() => getSelection().toString()), "点积的方差");
   const toolbar = page.locator(".milkdown-toolbar[data-show='true']");
   await toolbar.waitFor({ timeout: 8000 });
   await page.waitForTimeout(220);

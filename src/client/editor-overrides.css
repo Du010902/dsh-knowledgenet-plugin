@@ -804,33 +804,33 @@
 
 /* Node notes: compact document chrome and consistent Crepe controls. */
 .kn-root .kn-editor {
-  box-shadow: -8px 0 24px rgb(0 0 0 / 8%);
   font-family: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
 }
 .kn-root .kn-editor-heading {
   min-height: 48px;
   box-sizing: border-box;
-  padding: 8px clamp(9px, 2.4cqw, 18px);
+  padding: 8px clamp(10px, 2.4cqw, 24px);
   gap: 7px 5px;
   position: relative;
-  background: linear-gradient(110deg, color-mix(in srgb, var(--accent) 4%, var(--surface)), var(--surface) 60%);
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--line) 85%, transparent);
 }
-.kn-root .kn-editor-title { font-size: 14px; font-weight: 600; line-height: 24px; }
-.kn-root .kn-editor-title .kn-glyph {
+.kn-root .kn-editor-title { font-size: 15px; font-weight: 620; line-height: 24px; }
+.kn-root .kn-editor-title > .kn-glyph {
   box-sizing: content-box;
-  padding: 5px;
+  padding: 6px;
   background: var(--accent-soft);
   border-radius: 8px;
   margin-inline-end: 6px;
   flex: none;
 }
 .kn-root .kn-editor-tools .kn-understanding-button {
-  border-radius: 8px;
+  border-radius: 999px;
   font-weight: 500;
 }
 .kn-root .kn-editor-tools .kn-understanding-button[aria-pressed="false"] {
-  background: var(--surface);
-  border-color: var(--line);
+  background: var(--kn-subtle);
+  border-color: transparent;
   color: var(--secondary);
 }
 .kn-root .kn-editor-tools .kn-understanding-button[aria-pressed="false"]:hover:enabled {
@@ -838,12 +838,35 @@
   color: var(--kn-positive);
 }
 @container (min-width: 720px) {
-  .kn-root .kn-editor-heading { padding-block: 10px; }
-  .kn-root .kn-editor-tools { margin-inline-end: 6px; }
+  .kn-root .kn-editor-heading { padding-block: 11px; }
+  .kn-root .kn-editor-tools { margin-inline-end: 3px; gap: 4px; }
+  .kn-root .kn-editor-tools > .kn-understanding-control { margin-inline-end: 8px; }
+  .kn-root .kn-editor-tools > .kn-question-toggle { margin-inline-end: 4px; }
+  .kn-root .kn-editor-tools > .kn-note-relations:not(.kn-node-conversations) { border: 0; padding: 0; }
+  .kn-root .kn-editor-reveal { margin-inline-start: 8px; }
+}
+@container (min-width: 900px) {
+  .kn-root .kn-editor-tools :is(.kn-note-relations > button, .kn-question-toggle) {
+    min-height: 31px;
+    font-size: 13px;
+    padding-inline: 9px;
+    gap: 6px;
+  }
+  .kn-root .kn-editor-tools .kn-understanding-button { min-height: 31px; }
+  .kn-root .kn-editor-tools .kn-count {
+    display: inline-block;
+    padding-inline: 5px;
+    min-width: 16px;
+    border-radius: 5px;
+    font-size: 11px;
+    line-height: 17px;
+    text-align: center;
+    background: var(--kn-subtle);
+  }
 }
 @container (max-width: 399px) {
-  .kn-root .kn-editor-heading { padding-inline: 8px; }
-  .kn-root .kn-editor-title { font-size: 13px; }
+  .kn-root .kn-editor-heading { padding-inline: 11px; }
+  .kn-root .kn-editor-title { font-size: 14px; }
 }
 .kn-root .kn-editor-body {
   overscroll-behavior: contain;
@@ -890,7 +913,16 @@
   }
 }
 @keyframes kn-note-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-.kn-root .kn-editor-close { width: 28px; height: 28px; }
+.kn-root .kn-editor :is(.kn-editor-close,.kn-editor-reveal) {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  padding: 0;
+}
+.kn-root .kn-editor :is(.kn-editor-close,.kn-editor-reveal):enabled:hover {
+  background: var(--kn-subtle);
+  color: var(--text);
+}
 .kn-root .kn-editor button:focus-visible {
   outline: 2px solid var(--dsw-alias-brand-primary);
   outline-offset: 2px;
@@ -2075,15 +2107,6 @@
 
 .kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper:active .label:is(.checked, .unchecked) {
   transform: scale(0.92);
-}
-
-/*
- * 文档表面：居中卡片改为四周均匀的柔和投影（旧规则只剩 -8px 左侧阴影，右侧几乎没有层次）。
- * 卡片边框稍微收淡，暗色下不会出现一圈抢眼的亮灰线。
- */
-.kn-root .kn-editor {
-  border-color: color-mix(in srgb, var(--dsw-alias-border-l2) 82%, transparent);
-  box-shadow: 0 1px 5px rgb(0 0 0 / 4%), 0 12px 36px rgb(0 0 0 / 10%);
 }
 
 /* 文本选区用品牌色轻染：比系统默认亮蓝更贴合整套主题，也不盖过文字本身。 */

@@ -106,7 +106,8 @@ const LITERAL: Record<string, string> = {
   relayout: "重新整理",
   relayoutHint: "重排布局，并把旋转中心复位到整张图",
   /* 搜索框（2026-10）：模糊匹配后**列候选**，由用户挑一个聚焦 ✓ */
-  searchPlaceholder: "搜索知识点，回车选中",
+  searchPlaceholder: "搜索知识点",
+  createIndependentNode: "创建独立节点",
   searchGo: "选中搜索结果",
   searchResults: "匹配结果",
   searchMiss: "没有匹配的节点",
@@ -963,7 +964,15 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
 
   /** 搜索块有没有焦点：只有聚焦时才弹候选（点别处就收起来，不常驻挡着图 ✓） */
   const [searchFocused, setSearchFocused] = useState(false);
-  const searchOpen = searchQuery.trim() !== "" && searchFocused;
+  const searchField = useRef<HTMLInputElement>(null);
+  const searchComposing = useRef(false);
+  const [composingQuery, setComposingQuery] = useState(false);
+  const searchOpen = searchQuery.trim() !== "" && searchFocused && graph !== null && !composingQuery;
+  const openCreateRef = useRef<((x: number, y: number) => void) | null>(null);
+  const createFrom = (button: HTMLElement) => {
+    const bounds = button.getBoundingClientRect();
+    openCreateRef.current?.(bounds.left, bounds.bottom);
+  };
   /** 当前高亮第几条候选（↑↓ 移动、鼠标悬停也会高亮；回车聚焦的就是它 ✓） */
   const [searchActive, setSearchActive] = useState(0);
   const searchList = useRef<HTMLDivElement>(null);
@@ -1006,7 +1015,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
 
   /** 回车 / 点右侧箭头：聚焦**当前高亮**那条候选（高亮在界面上是可见的，所以不是"替你决定"✓） */
   const submitSearch = (): void => {
-    if (searchQuery.trim() === "" || editorSaving) return;
+    if (searchQuery.trim() === "" || editorSaving || searchComposing.current) return;
     if (searchMatches.length === 0) {
       void reportDiag("graph-panel", "search-miss", "no-match");
       return;
@@ -1183,18 +1192,8 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
           <RefreshRingIcon />
         </button>
 
-        {/*
-          * 搜索框（用户要求 2026-10）：和上面两颗按钮**同一行**，排在那颗刷新**后面** ——
-          * 与浏览器那条工具行一致（`[←][→][⟳] [地址栏] [↗]`）✓。
-          *
-          * 行为：边打字边算出**候选列表**（最多 8 条，按匹配度排序），
-          * **由用户自己挑**（↑↓ 或鼠标点，回车聚焦当前高亮那条）✓ ——
-          * 用户明确要求过：命中多个时不要替用户决定聚焦哪一个 ✗。
-          *
-          * 两个刻意的取舍：
-          *  1. 只有**聚焦（回车/点候选）**才动镜头；边打字只弹候选 ✓；
-          *  2. 用 `<form onSubmit>`：回车与点右侧箭头是**同一条路** ✓。
-          */}
+        {/* The field stays above the graph and the note. Typing only ranks
+            candidates. Committing a choice preserves the camera angle. */}
         <form
           className="kn-search"
           role="search"
@@ -1203,14 +1202,18 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
           onBlur={(event) => {
             /* 焦点还在搜索块内部（点到候选行、或点输入框）就别收起 ✓ */
             if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+            searchComposing.current = false;
+            setComposingQuery(false);
             setSearchFocused(false);
           }}
         >
           <div className="kn-search-box">
             <SearchGlyphIcon />
             <input
+              ref={searchField}
               className="kn-search-field"
               type="search"
+              aria-keyshortcuts={editingNodeId === null ? "/" : undefined}
               aria-haspopup="listbox"
               aria-autocomplete="list"
               autoComplete="off"
@@ -1221,11 +1224,29 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
               aria-expanded={searchOpen}
               aria-controls={searchOpen ? SEARCH_LIST_ID : undefined}
               aria-activedescendant={searchOpen && searchMatches.length > 0 ? `${SEARCH_LIST_ID}-${searchActive}` : undefined}
-              onChange={(event) => { setSearchQuery(event.currentTarget.value); }}
+              onChange={(event) => { setSearchQuery(event.currentTarget.value); setSearchActive(0); }}
+              onCompositionStart={() => { searchComposing.current = true; setComposingQuery(true); }}
+              onCompositionEnd={event => {
+                searchComposing.current = false;
+                setComposingQuery(false);
+                setSearchQuery(event.currentTarget.value);
+              }}
               onKeyDown={(event) => {
                 /* ↑↓ 在候选间移动；Esc 收起（清空关键词）。回车交给 form 的 submit ✓ */
-                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || searchComposing.current) return;
+                if (event.key === "Escape" && searchQuery === "" && editingNodeId === null) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  graphHostRef.current?.querySelector<HTMLElement>(".kn-graph-stage:not([inert]) .universe")?.focus({ preventScroll: true });
+                  return;
+                }
                 if (searchQuery.trim() === "") return;
+                if (event.key === "PageDown" || event.key === "PageUp") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setSearchActive(event.key === "PageUp" ? 0 : Math.max(0, searchMatches.length - 1));
+                  return;
+                }
                 if (event.key === "ArrowDown") {
                   event.preventDefault();
                   event.stopPropagation();
@@ -1245,6 +1266,8 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
                 }
               }}
             />
+            {editingNodeId === null && !searchFocused && searchQuery === "" &&
+              <kbd className="kn-search-key" aria-hidden="true">/</kbd>}
 
             {/*
               * 候选列表：**列出来让用户选** ✓（不再替他挑一个直接飞过去）。
@@ -1275,26 +1298,37 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
                     onMouseDown={(event) => { event.preventDefault(); }}
                     onClick={() => { focusSearchResult(index); }}
                   >
-                    <UiIcon name="note" size={15} />
-                    <span className="kn-search-item-title"><MatchText text={hit.node.title} query={searchQuery} /></span>
+                    <span className="kn-search-symbol" data-understood={payload?.understanding?.[hit.node.id] === true}
+                      title={t(payload?.understanding?.[hit.node.id] ? "understood" : "notUnderstood")}>
+                      <UiIcon name={payload?.understanding?.[hit.node.id] ? "check" : "note"} size={15} />
+                    </span>
+                    <span className="kn-search-caption">
+                      <span className="kn-search-item-title"><MatchText text={hit.node.title} query={searchQuery} /></span>
                     {/* 别名命中时把命中的那段别名也显示出来，用户才知道"为什么它会被列出来"✓ */}
                     {duplicates.has(hit.node.title) ? <span className="kn-search-item-alias">{nodeDetail(hit.node)}</span>
                       : hit.via === "alias" ? <span className="kn-search-item-alias"><MatchText text={hit.matched} query={searchQuery} /></span> : null}
+                    </span>
                     <UiIcon name="enter" size={14} />
                   </button>
                 ))}
               </div>
             ) : null}
           </div>
-          <button
+          {searchQuery.trim() !== "" ? <button
             type="submit"
             className="kn-icon-btn"
             aria-label={t("searchGo")}
             title={t("searchGo")}
-            disabled={searchQuery.trim() === "" || !searchMatches.length || editorSaving}
+            disabled={!searchMatches.length || editorSaving || composingQuery}
           >
             <SubmitArrowIcon />
-          </button>
+          </button> : editingNodeId === null && (graph?.nodes.length ?? 0) > 0 && islandId === null ? (
+            <button type="button" className="kn-icon-btn kn-quick-create"
+              title={t("createIndependentNode")} aria-label={t("createIndependentNode")}
+              onClick={event => createFrom(event.currentTarget)}>
+              <UiIcon name="plus" size={17} />
+            </button>
+          ) : null}
         </form>
 
       </div>
@@ -1352,6 +1386,15 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
           <div
             className="graph"
             ref={attachGraph}
+            onKeyDownCapture={event => {
+              if (event.key !== "/" || event.ctrlKey || event.altKey || event.metaKey || event.nativeEvent.isComposing
+                || event.nativeEvent.keyCode === 229 || event.defaultPrevented || editingNodeId || leaveDialog) return;
+              const el = event.target as Element;
+              if (!el.closest(".kn-graph-stage, .kn-sel, .kn-empty-hint") || el.closest("input,textarea,select,[contenteditable=true]")) return;
+              event.preventDefault();
+              event.stopPropagation();
+              searchField.current?.focus({ preventScroll: true });
+            }}
             /*
              * **空白右键的兜底（捕获阶段）**。
              *
@@ -1374,7 +1417,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
               }
               /* 图内输入弹窗上的右键不算空白；画布空白处照旧可建节点 ✓。 */
               if (target !== null && typeof target.closest === "function" && target.closest(".kn-prompt-backdrop") !== null) return;
-              if (target?.closest?.(".universe button")) return;
+              if (target?.closest?.(".universe button, .kn-new-node, .kn-sel-edit")) return;
               requestCanvasMenu(event.clientX, event.clientY);
               event.preventDefault();
             }}
@@ -1391,16 +1434,14 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
               if (islandId !== null) setIslandId(null);
             }}
           >
-            {/*
-             * 空库也要把画布渲染出来：**右键菜单是唯一的建节点入口**，
-             * 没有画布就没有可右键的地方——第一颗节点会永远建不出来（实测反馈）。
-             * 这里只在画布上方叠一句提示，不放按钮。
-             */}
+            {/* The illustration still passes right clicks to the canvas. */}
             {graph.nodes.length === 0 ? (
               <div className="kn-msg kn-empty-hint">
                 <span className="kn-empty-mark"><GraphPanelIcon size={34} /></span>
                 <div>{t("noNodes")}</div>
-                <div className="kn-dim">{t("emptyHint")}</div>
+                <button type="button" className="kn-new-node" onClick={event => createFrom(event.currentTarget)}>
+                  <UiIcon name="plus" size={16} />{t("createIndependentNode")}
+                </button>
               </div>
             ) : null}
             {/*
@@ -1453,7 +1494,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
              * 也不显示学习状态（已完成/学习中/未开始 ✗）。
              */}
             {selectedNode !== null && editingNodeId === null ? (
-              <div className="kn-sel">
+              <div className="kn-sel" role="group" aria-label={selectedNode.title}>
                 <span className="kn-sel-title" title={selectedNode.title}>{selectedNode.title}</span>
                 <span className={`kn-sel-status ${selectedNode.understood ? "is-done" : "is-todo"}`}>
                   <span className="kn-sel-status-dot" aria-hidden="true" />
@@ -1567,6 +1608,7 @@ function GraphPanelInner(props: GraphPanelProps & { workspacePath?: string; targ
             ) : null}
             {/* 右键菜单：节点加前置 / 连线删依赖（上游两种视图都会派发 window 事件） */}
             {visible ? <GraphContextMenu
+              openCreateRef={openCreateRef}
               t={t}
               nodes={graph.nodes}
               edges={graph.edges}

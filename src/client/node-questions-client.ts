@@ -27,6 +27,7 @@ export const QUESTION_ZH = {
   questionCancel: "取消",
   questionLoading: "正在读取…",
   questionRetry: "重试",
+  questionPendingOnly: "只看待处理",
   questionSaveOnly: "仅保存疑问，不关联文件",
   questionMissingNote: "已打开笔记，原段落已修改或无法唯一定位。",
   questionMissingChat: "已打开对话，未找到原消息。",
@@ -56,7 +57,7 @@ export const QUESTION_ZH = {
   questionGroupExpand: "展开「{title}」",
   questionTurnUntitled: "未命名提问",
   questionParentTitle: "一级标题",
-  questionParentHint: "这一组疑问的来源：对话轮次 / 笔记 / 文档 ✓ 会自动生成，可以改",
+  questionParentHint: "同一来源的疑问会归在一起，可修改分组标题。",
 };
 
 export const QUESTION_EN: Record<keyof typeof QUESTION_ZH, string> = {
@@ -82,6 +83,7 @@ export const QUESTION_EN: Record<keyof typeof QUESTION_ZH, string> = {
   questionCancel: "Cancel",
   questionLoading: "Loading…",
   questionRetry: "Retry",
+  questionPendingOnly: "Pending only",
   questionSaveOnly: "Save question without a file link",
   questionMissingNote: "The note is open. The original passage changed or could not be matched uniquely.",
   questionMissingChat: "The chat is open. The original message could not be found.",
@@ -110,7 +112,7 @@ export const QUESTION_EN: Record<keyof typeof QUESTION_ZH, string> = {
   questionGroupExpand: "Expand “{title}”",
   questionTurnUntitled: "Untitled question",
   questionParentTitle: "Group title",
-  questionParentHint: "The source of this group (turn / note / document). Filled in automatically; you can edit it.",
+  questionParentHint: "Questions from the same source are grouped together. You can edit the group title.",
 };
 
 export interface QuestionContext {

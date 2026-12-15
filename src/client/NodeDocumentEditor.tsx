@@ -33,6 +33,7 @@ import {
   type NodeDocument,
 } from "./node-document-client.ts";
 import { makeTranslator } from "./card-model.ts";
+import { NoteOutline } from "./NoteOutline.tsx";
 import {
   MarkdownRichEditor,
   type MarkdownRichEditorHandle,
@@ -219,6 +220,7 @@ export function NodeDocumentEditor(props: {
   /** 已经为哪个节点做过"载入即判纯文本"的判定 ✓（每节点只判定一次 ✓） */
   const autoSourceRef = useRef<string | null>(null);
   const rootRef = useRef<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   /**
    * **焦点意图**（用户 2026-10-30 审核：打开编辑器 / 换编辑方式后应该能直接敲字 ✓）。
    *
@@ -1065,7 +1067,9 @@ export function NodeDocumentEditor(props: {
        */}
       <div className="kn-editor-heading" title={`${t("editorHint")} · ${t("saveShortcut")}`}>
         <h2 className="kn-editor-title" title={title}>
-          <UiIcon name="note" size={17} />
+          <NoteOutline content={contentRef} editor={richRef} label={t("noteOutline")}
+            ready={tab === "rich" && richStatus.ready && !richStatus.failed}
+            questionsOpen={questionsOpen} />
           <span className="kn-editor-title-text">{title}</span>
           {/*
            * **未保存 = 标题右上角一个 `*`** ✓（底部那行提示撤掉之后，这是唯一的"未保存"标记 ✓）。
@@ -1096,7 +1100,7 @@ export function NodeDocumentEditor(props: {
          * （见 `RevealInFileManager` / `reveal-note.ts` ✓）。
          */}
         <RevealInFileManager nodeId={props.nodeId} target={props.target} t={props.t} fetcher={props.fetcher} />
-        <button type="button" className="kn-editor-close" aria-label={t("closeEditor")} onClick={() => { leaveRich("close"); }}>
+        <button type="button" className="kn-editor-close" title={t("closeEditor")} aria-label={t("closeEditor")} onClick={() => { leaveRich("close"); }}>
           <UiIcon name="close" size={17} />
         </button>
       </div>
@@ -1231,7 +1235,7 @@ export function NodeDocumentEditor(props: {
         </div>
       ) : null}
 
-      <div className="kn-editor-content">
+      <div className="kn-editor-content" ref={contentRef}>
       <div className="kn-editor-body">
         {/* 先读取，再挂载。准备提示浮在空白正文里，完成时不改变正文和侧栏的高度。 */}
         {state.phase === "ready" && tab === "rich" && !richStatus.ready && !richStatus.failed ? (

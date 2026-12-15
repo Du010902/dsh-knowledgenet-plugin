@@ -1,0 +1,94 @@
+/* A docked outline uses the reading margin. In a sidebar it floats under
+   the title instead, never taking width from the text or question panel. */
+.kn-editor-content { position: relative; }
+.kn-editor-title .kn-outline-toggle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-inline-end: 5px;
+  padding: 0;
+  background: var(--kn-subtle);
+  border: 1px solid transparent;
+  color: var(--secondary);
+  border-radius: 9px;
+  cursor: pointer;
+}
+.kn-editor-title .kn-outline-toggle:is(:hover,[aria-expanded="true"]) {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+.kn-root .kn-editor-title .kn-outline-toggle .kn-glyph { margin: 0; color: inherit; }
+.kn-editor .kn-outline {
+  flex: none;
+  order: -1;
+  box-sizing: border-box;
+  overscroll-behavior: contain;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  scroll-padding: 42px 4px 10px;
+  padding: 0 10px 14px;
+  font-size: 13px;
+}
+.kn-outline[data-docked="true"] {
+  width: clamp(196px, 18cqw, 244px);
+  border-inline-end: 1px solid var(--line);
+  background: color-mix(in srgb, var(--canvas) 64%, var(--surface));
+}
+.kn-outline[data-docked="false"] {
+  position: absolute;
+  inset: 6px auto auto 8px;
+  z-index: 10;
+  width: min(284px, calc(100% - 16px));
+  max-height: min(420px, calc(100% - 16px));
+  border: 1px solid var(--line);
+  background: var(--surface);
+  border-radius: 14px;
+  box-shadow: var(--kn-popup-shadow);
+}
+.kn-outline-heading {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: inherit;
+  padding: 14px 12px 9px;
+  color: var(--secondary);
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: .02em;
+}
+.kn-outline[data-docked="true"] .kn-outline-heading { padding-top: 21px; }
+.kn-editor .kn-outline button {
+  display: flex;
+  position: relative;
+  align-items: center;
+  width: 100%;
+  padding: 7px 10px;
+  margin-block: 2px;
+  background: transparent;
+  color: var(--secondary);
+  border: none;
+  border-radius: 8px;
+  font: inherit;
+  line-height: 1.45;
+  cursor: pointer;
+  text-align: start;
+}
+.kn-outline button span { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+.kn-editor .kn-outline button[data-top="true"] { font-weight: 550; color: var(--text); }
+.kn-editor .kn-outline button:hover { color: var(--text); background: var(--kn-subtle); }
+.kn-editor .kn-outline button[aria-current] { color: var(--accent-text); background: var(--accent-soft); font-weight: 600; }
+.kn-outline button[aria-current]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 3px;
+  height: 14px;
+  background: currentColor;
+  border-radius: 3px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kn-outline[data-docked="false"] { animation: kn-surface-in 140ms var(--kn-ease); }
+}

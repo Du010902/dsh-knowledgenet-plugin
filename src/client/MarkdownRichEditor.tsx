@@ -1122,6 +1122,8 @@ const KN_CODE_THEME = EditorView.theme({
 
 /** 编辑器对外接口（父组件通过 ref 调用 ✓） */
 export interface MarkdownRichEditorHandle {
+  /** Move to this exact heading, including when several share a title. */
+  focusHeading(element: HTMLElement): boolean;
   /**
    * 现取当前 Markdown ✓。
    * @returns 未就绪、初始化失败、或输入法正在组合时返回 **null** ✗（调用方**不得**拿旧值代替 ✓）。
@@ -3659,6 +3661,15 @@ export function MarkdownRichEditor(props: {
   }, [props.syncToken, scheduleMenu]);
 
   useImperativeHandle(props.handleRef, () => ({
+    focusHeading: (element) => {
+      const view = viewRef.current;
+      if (!view || composingRef.current || view.composing || !view.dom.contains(element)) return false;
+      const pos = view.posAtDOM(element, 0);
+      if (pos < 0 || view.state.doc.resolve(pos).parent.type.name !== "heading") return false;
+      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)).setMeta("addToHistory", false));
+      view.focus();
+      return true;
+    },
     locateQuestion: (source) => {
       const view = viewRef.current;
       if (!view) return false;

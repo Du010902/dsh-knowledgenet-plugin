@@ -106,6 +106,7 @@ test("Markdown and PDF text can be collected together, preserving code punctuati
   await bar.getByText("添加为前置").click();
   const dialog=page.locator(".kn-pick-dialog");
   await dialog.locator(".kn-search-input").waitFor();
+  assert.ok(await dialog.locator(".kn-search-input").evaluate(el=>el === document.activeElement));
   assert.equal(await dialog.locator(".kn-ms-chip input").first().inputValue(),"多头注意力");
   await select("#pdf");
   await select("#pdf");
@@ -222,6 +223,27 @@ test("a file addressed into another session uses its own session for both questi
   await bar.getByText("添加为前置").click();
   await page.waitForFunction(()=>window.requests.some(req=>req.kind==="get"));
   assert.equal(await page.evaluate(()=>window.requests.find(req=>req.kind==="get").url.endsWith("?sessionId=s%2F3")),true);
+});
+
+test("filtering the owner does not implicitly submit the question, and Escape clears the query first", async t=>{
+  const {page,bar,select,body}=await preview(t);
+  await body.evaluate(el=>el.innerHTML='<p id="topic">重要概念</p>');
+  await page.setViewportSize({width:290,height:425});
+  await select("#topic");
+  await bar.getByText("记为疑问").click();
+  const dialog=page.locator(".kn-question-capture");
+  const filter=dialog.getByRole("searchbox");
+  await filter.fill("不存在的知识点");
+  assert.ok(await dialog.getByRole("combobox").isDisabled());
+  await filter.press("Enter");
+  await filter.press("Escape");
+  assert.equal(await filter.inputValue(),"");
+  await filter.fill("注意");
+  await filter.press("Enter");
+  assert.ok(await dialog.getByRole("combobox").evaluate(el=>el===document.activeElement));
+  assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+  assert.equal(await page.evaluate(()=>window.requests.some(req=>req.kind==="add-node-question")),false);
+  await dialog.getByRole("button",{name:"取消"}).click();
 });
 
 test("file actions work with a collapsed workspace sidebar, and pinyin composition does not search or submit", async t=>{

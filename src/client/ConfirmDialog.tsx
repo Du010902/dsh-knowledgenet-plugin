@@ -194,10 +194,24 @@ export function CandidateDialog({ candidates, copy, onReuse, onCreate, onCancel 
   return <ConfirmDialog title={copy.candidatesTitle} message={copy.candidatesMessage}
     confirmLabel={copy.reuse} cancelLabel={copy.cancel} extraLabel={copy.createAnyway}
     onConfirm={() => { if (current) onReuse(current); }} onCancel={onCancel} onExtra={onCreate}>
-    <div className="kn-candidates" role="group" aria-label={copy.candidatesTitle}>
+    <div className="kn-candidates" role="group" aria-label={copy.candidatesTitle}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229 || event.altKey || event.ctrlKey || event.metaKey) return;
+        const rows = Array.from(event.currentTarget.querySelectorAll("button"));
+        const currentIndex = rows.indexOf(event.target as HTMLButtonElement);
+        if (currentIndex < 0) return;
+        const index = event.key === "ArrowDown" ? Math.min(rows.length - 1, currentIndex + 1)
+          : event.key === "ArrowUp" ? Math.max(0, currentIndex - 1)
+          : event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : -1;
+        if (index < 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+        rows[index]?.focus();
+        setSelected(index);
+      }}>
       {candidates.map((candidate, index) => (
         <button type="button" className="kn-candidate" key={candidate.id ?? index}
-          aria-pressed={selected === index} onClick={() => setSelected(index)}>
+          aria-pressed={selected === index} onClick={() => setSelected(index)} title={candidate.path ?? candidate.title}>
           <UiIcon name="note" size={15} />
           <span className="kn-candidate-copy">
             <bdi>{candidate.title}</bdi>

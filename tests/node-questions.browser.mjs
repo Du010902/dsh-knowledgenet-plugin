@@ -160,6 +160,7 @@ test("question panel, source navigation, and prerequisite promotion in the built
     // move the native popover anchor between hit testing and pointerdown.
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.addStyleTag({ content: (await readFile(new URL("../src/client/panel.css", import.meta.url), "utf8"))
+      + (await readFile(new URL("../src/client/note-panels.css", import.meta.url), "utf8"))
       + '\n.milkdown > .milkdown-toolbar[data-show="true"] { display: flex !important; }' });
     await page.evaluate(() => window.mountQuestions());
     assert.ok(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight));
@@ -198,6 +199,18 @@ test("question panel, source navigation, and prerequisite promotion in the built
     const chatGroupTitle = pane.getByRole("button", { name: "Why does attention scale?", exact: true });
     await chatGroupTitle.waitFor();
     assert.equal(await pane.locator(".kn-question-group-progress").first().innerText(), "0/4", "一级要有进度 ✓");
+    const progress = pane.getByRole("progressbar");
+    const filter = pane.getByRole("button", { name: "只看待处理" });
+    const beforeFilter = await pane.locator(".kn-question-row").count();
+    await filter.click();
+    const first = pane.getByRole("checkbox", { name: "已处理 · Historical chat" });
+    await first.press("Space");
+    await first.waitFor({state:"detached"});
+    assert.equal(await progress.evaluate(el => el.value), 1);
+    await pane.getByRole("checkbox", { name: "已处理 · Legacy term" }).and(pane.locator(":focus")).waitFor();
+    await filter.click();
+    assert.equal(await pane.locator(".kn-question-row").count(), beforeFilter);
+    assert.equal(await first.isChecked(), true);
     for (const title of ["Historical chat", "Legacy term", "key phrase", "Missing message"]) {
       await pane.getByRole("checkbox", { name: "已处理 · " + title }).check();
     }
@@ -208,6 +221,10 @@ test("question panel, source navigation, and prerequisite promotion in the built
     assert.equal(await groupCheck.isChecked(), false, "子疑问清零 ≠ 整段回复已理解 ✓（这正是要提醒用户的那件事 ✓）");
     await groupCheck.check();
     await nudge.waitFor({ state: "detached" });
+    await filter.click();
+    assert.equal(await chatGroupTitle.count(), 0, "已完成的组收起，数据保留");
+    await filter.click();
+    await chatGroupTitle.waitFor();
     await pane.getByRole("button", { name: "收起「Why does attention scale?」" }).click();
     assert.equal(await pane.getByRole("checkbox", { name: "已处理 · Historical chat" }).count(), 0, "收起后子行不显示 ✓");
     await pane.getByRole("button", { name: "展开「Why does attention scale?」" }).click();

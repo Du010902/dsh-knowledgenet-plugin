@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { NodeQuestionList, QuestionGroupSourceInput, QuestionSourceInput } from "../shared/node-questions.ts";
 import { makeTranslator } from "./card-model.ts";
@@ -36,6 +36,8 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
+  const ownerSelect = useRef<HTMLSelectElement>(null);
+  const ownerId = useId();
   const requestId = useRef("");
   const submitted = useRef(false);
   const composing = useRef(false);
@@ -71,8 +73,11 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
     const key = query.trim().toLowerCase();
     return context?.nodes.filter(node => node.title.toLowerCase().includes(key)) ?? [];
   }, [context, query]);
-  // 搜索把默认节点排除时，必须显式选择归属。清空搜索可以恢复之前的选择。
+  // An absent selection never silently becomes the first result when typing.
   const owner = filtered.some(node => node.id === nodeId) ? nodeId : "";
+  const sourceLabel = source.kind === "file"
+    ? fileName(source.absolutePath) + (source.line ? " · " + source.line : "")
+    : t(questionSourceLabel(source));
   function save(linkSource: boolean): void {
     if (composing.current || !context || !owner || !title.trim() || submitted.current) return;
     submitted.current = true;
@@ -94,33 +99,60 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
   }
   return createPortal(<dialog ref={dialog} className="kn-question-capture" aria-label={t("questionCapture")} onCancel={(event) => {
     event.preventDefault();
-    if (!busy) onClose();
+    if (!busy && !composing.current) onClose();
   }}>
     <style>{`
-      .kn-question-capture { width: min(420px, calc(100vw - 24px)); padding: clamp(14px, 4vw, 20px); box-sizing: border-box;
-        max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scroll-padding: 12px;
+      .kn-question-capture {
+        --capture-accent: var(--dsw-alias-brand-primary);
+        --capture-quiet: var(--dsw-alias-label-secondary);
+        --capture-pad: clamp(14px, 4vw, 20px);
+        width: min(450px, calc(100vw - 24px)); padding: var(--capture-pad) var(--capture-pad) 0; box-sizing: border-box;
+        max-width: none; max-height: calc(100dvh - 24px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scroll-padding: 14px;
         color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-1);
-        border: 1px solid var(--dsw-alias-border-l1); border-radius: 16px; font: inherit;
-        font-size: 13px; overflow-wrap: anywhere; box-shadow: 0 4px 12px rgb(0 0 0 / 5%), 0 18px 56px rgb(0 0 0 / 19%); }
-      .kn-question-capture::backdrop { background: rgb(0 0 0 / 26%); }
-      .kn-question-capture form, .kn-question-capture label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-      .kn-question-capture form { gap: 13px; line-height: 1.5; }
-      .kn-question-capture strong { font-size: 15px; font-weight: 600; }
-      .kn-question-capture :is(strong, label) + small { margin-top: -9px; }
-      .kn-question-capture input, .kn-question-capture select { min-width: 0; width: 100%; min-height: 36px; box-sizing: border-box;
-        padding: 7px 9px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 7px;
-        color: inherit; background: var(--dsw-alias-bg-base); font: inherit; }
+        border: 1px solid var(--dsw-alias-border-l1); border-radius: 17px; font: inherit;
+        font-size: 13px; overflow-wrap: anywhere; box-shadow: 0 4px 12px rgb(0 0 0 / 5%), 0 18px 56px rgb(0 0 0 / 18%);
+      }
+      .kn-question-capture::backdrop { background: rgb(0 0 0 / 22%); }
+      .kn-question-capture :is(form, label), .kn-capture-owner { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+      .kn-question-capture form { gap: 15px; line-height: 1.5; }
+      .kn-question-capture header, .kn-question-capture strong, .kn-question-capture label > span {
+        display: flex; align-items: center; gap: 8px; justify-content: space-between;
+      }
+      .kn-question-capture header { gap: 12px; margin-bottom: 2px; background: transparent; padding: 0; }
+      .kn-question-capture strong { font-size: 16px; font-weight: 600; line-height: 1.3; }
+      .kn-question-capture strong .kn-glyph { flex: none; width: 19px; height: 19px; color: var(--capture-accent); }
+      .kn-question-capture header small {
+        max-width: 50%; min-width: 0; display: flex; align-items: center; gap: 5px;
+        padding: 4px 8px; border-radius: 7px; background: var(--dsw-alias-bg-base);
+      }
+      .kn-question-capture header .kn-glyph { flex: none; }
+      .kn-question-capture header bdi { text-overflow: ellipsis; white-space: nowrap; overflow: hidden; }
+      .kn-question-capture label, .kn-capture-owner > label { font-size: 12.5px; font-weight: 550; }
+      .kn-question-capture input, .kn-question-capture select {
+        min-width: 0; width: 100%; height: 37px; box-sizing: border-box; padding: 7px 10px;
+        border: 1px solid var(--dsw-alias-border-l2); border-radius: 9px; background: var(--dsw-alias-bg-layer-1);
+        color: inherit; font: inherit; font-size: 13px; font-weight: 400;
+      }
       .kn-question-capture :is(input, select):not(:focus) { text-overflow: ellipsis; }
-      .kn-question-capture :is(input, select):focus { outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: -1px;
-        background: var(--dsw-alias-bg-layer-1); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dsw-alias-brand-primary) 12%, transparent); }
-      .kn-question-capture button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
-      .kn-question-capture small { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; font-size: 12px; }
+      .kn-question-capture :is(input, select):focus { outline: 1px solid var(--capture-accent); outline-offset: -1px;
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--capture-accent) 12%, transparent); }
+      .kn-question-capture button:focus-visible { outline: 2px solid var(--capture-accent); outline-offset: 2px; }
+      .kn-question-capture small { color: var(--capture-quiet); overflow-wrap: anywhere; font-size: 12px; font-weight: 400; font-variant-numeric: tabular-nums; }
+      .kn-capture-owner > div { display: grid; grid-template-columns: minmax(0, .85fr) minmax(0, 1.25fr); align-items: center; gap: 8px; }
+      .kn-capture-owner input { background: var(--dsw-alias-bg-base); }
+      .kn-capture-owner select:enabled { cursor: pointer; }
+      @media (max-width: 370px) { .kn-capture-owner > div { grid-template-columns: minmax(0, 1fr); } }
       .kn-question-capture [role="alert"] { color: var(--dsw-alias-state-error-primary); }
       .kn-question-capture [role="alert"] button { display: flex; margin-top: 7px; color: var(--dsw-alias-label-primary); }
-      .kn-question-capture footer { display: flex; justify-content: flex-end; gap: 8px; padding-top: 13px; border-top: 1px solid var(--dsw-alias-border-l1); }
-      .kn-question-capture button { display: inline-flex; justify-content: center; align-items: center; min-width: 0; min-height: 34px;
-        text-align: center; padding: 5px 13px; border-radius: 8px; cursor: pointer; font: inherit;
-        color: inherit; border: 1px solid var(--dsw-alias-border-l2); background: transparent; }
+      .kn-question-capture footer {
+        display: flex; justify-content: flex-end; gap: 8px; padding: 13px var(--capture-pad);
+        margin: 3px calc(0px - var(--capture-pad)) 0; border-top: 1px solid var(--dsw-alias-border-l1);
+      }
+      .kn-question-capture button {
+        display: inline-flex; justify-content: center; align-items: center; min-width: 0; min-height: 34px;
+        text-align: center; padding: 5px 15px; border-radius: 9px; cursor: pointer; font: inherit;
+        color: inherit; border: 1px solid var(--dsw-alias-border-l2); background: transparent;
+      }
       @media (max-width: 380px) { .kn-question-capture footer button { flex: 1 1 auto; padding-inline: 8px; } }
       .kn-question-capture button:hover:enabled { background: var(--dsw-alias-bg-layer-2); }
       .kn-question-capture button[type="submit"] { background: var(--dsw-alias-brand-primary); color: var(--dsw-alias-bg-layer-1); border-color: transparent; font-weight: 600; }
@@ -137,27 +169,55 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
       event.preventDefault();
       save(true);
     }}>
-      <strong>{t("questionCapture")}</strong>
-      <small>{t(questionSourceLabel(source))}{source.kind === "file"
-        ? " · " + source.absolutePath.split(/[\\/]/).at(-1) : ""}</small>
-      <label>{t("questionTitle")}<input autoFocus required maxLength={120} value={title} disabled={busy}
-        onChange={(event) => setTitle(event.target.value)} /></label>
-      {group === undefined ? null : <>
-        <label>{t("questionParentTitle")} · {t(questionGroupSourceLabel(group.source))}
+      <header>
+        <strong><UiIcon name="questions" size={19} />{t("questionCapture")}</strong>
+        <small title={sourceLabel}>
+          <UiIcon name={source.kind === "file" ? "note" : "chat"} size={14} />
+          <bdi>{sourceLabel}</bdi>
+        </small>
+      </header>
+      <label>
+        <span>{t("questionTitle")}<small aria-hidden="true">{title.length} / 120</small></span>
+        <input autoFocus required maxLength={120} value={title} disabled={busy}
+          onChange={(event) => setTitle(event.target.value)} />
+      </label>
+      {group && (
+        <label title={t("questionParentHint")}>
+          <span>{t("questionParentTitle")} · {t(questionGroupSourceLabel(group.source))}</span>
           <input maxLength={120} value={groupTitle} disabled={busy} placeholder={t("questionTurnUntitled")}
-            onChange={(event) => setGroupTitle(event.target.value)} /></label>
-        <small>{t("questionParentHint")}</small>
-      </>}
-      {context ? <>
-        <input aria-label={t("questionSearchNodes")} placeholder={t("questionSearchNodes")} value={query} disabled={busy}
-          onChange={(event) => setQuery(event.target.value)} />
-        <label>{t("questionOwner")}<select required value={owner} disabled={busy || !filtered.length} onChange={(event) => setNodeId(event.target.value)}>
-          <option value="">{t(filtered.length ? "questionChooseNode" : "searchMiss")}</option>
-          {filtered.map((node) => <option key={node.id} value={node.id}>
-            {duplicates.has(node.title) ? node.title + " · " + nodeDetail(node) : node.title}
-          </option>)}
-        </select></label>
-      </> : !error ? <small>{t("questionLoading")}</small> : null}
+            aria-description={t("questionParentHint")} onChange={(event) => setGroupTitle(event.target.value)} />
+        </label>
+      )}
+      {context ? <div className="kn-capture-owner">
+        <label htmlFor={ownerId}>{t("questionOwner")}</label>
+        <div>
+          <input type="search" autoComplete="off" aria-label={t("questionSearchNodes")} placeholder={t("questionSearchNodes")}
+            value={query} disabled={busy} aria-controls={ownerId} onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+              if (event.key === "Escape" && query) {
+                event.preventDefault();
+                event.stopPropagation();
+                setQuery("");
+                return;
+              }
+              if ((event.key !== "Enter" && event.key !== "ArrowDown") || event.ctrlKey || event.metaKey || event.altKey) return;
+              // Choosing an owner and saving a question must be separate actions.
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.repeat || !filtered.length) return;
+              if (!owner && filtered.length === 1) setNodeId(filtered[0]!.id);
+              ownerSelect.current?.focus();
+            }} />
+          <select ref={ownerSelect} id={ownerId} required value={owner}
+            disabled={busy || !filtered.length} onChange={(event) => setNodeId(event.target.value)}>
+            <option value="">{t(filtered.length ? "questionChooseNode" : "searchMiss")}</option>
+            {filtered.map((node) => <option key={node.id} value={node.id}>
+              {duplicates.has(node.title) ? node.title + " · " + nodeDetail(node) : node.title}
+            </option>)}
+          </select>
+        </div>
+      </div> : !error ? <small>{t("questionLoading")}</small> : null}
       {error ? <small role="alert">{error}
         {!context && <button type="button" onClick={() => { setError(""); setRetry(value => value + 1); }}>
           {t("questionRetry")}</button>}

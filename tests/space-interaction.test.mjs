@@ -53,7 +53,7 @@ function setup(t) {
     edgeLength: 40,
     getProjected() {
       calls.projections++;
-      return nodes.map((node, index) => ({ index, visible: true, radius: 8, ...project(node) }));
+      return nodes.map((node, index) => ({ index, id: "n" + index, visible: true, radius: 8, ...project(node) }));
     },
     getEdges: () => edges,
     onHover(index) { calls.hover.push(index); },
@@ -131,6 +131,36 @@ test("悬停每帧只测末点，拖动、移出与销毁都取消旧提示；�
   element.emit("pointermove", node);
   navigation.dispose();
   assert.equal(frames.size, 0);
+});
+
+test("名称优先于后方连线，绘制池复用标签也不会选错同名节点", t => {
+  const { element, calls, paint } = setup(t);
+  const target = { dataset: { knLabelId: "n1" } };
+  element.emit("pointermove", { target });
+  target.dataset.knLabelId = "n0";
+  paint();
+  assert.deepEqual(calls.hover, [1]);
+  assert.deepEqual(calls.edge, []);
+  element.emit("pointerdown", { target });
+  target.dataset.knLabelId = "n1";
+  element.emit("pointerup", { target });
+  element.emit("contextmenu", { target });
+  assert.deepEqual(calls.select, [0, 1]);
+  assert.equal(calls.menus, 1);
+  target.dataset.knLabelId = "removed";
+  element.emit("pointerdown", { target });
+  element.emit("pointerup", { target });
+  assert.deepEqual(calls.select, [0, 1]);
+});
+
+test("按住名称越过拖动阈值只旋转，不会顺便选中或取消选择", t => {
+  const { element, calls } = setup(t);
+  element.emit("pointerdown", { target: { dataset: { knLabelId: "n0" } } });
+  element.emit("pointermove", { clientX: 427 });
+  assert.equal(element.dataset.dragging, "true");
+  element.emit("pointerup", { clientX: 427 });
+  assert.deepEqual(calls.select, []);
+  assert.ok(calls.camera > 0);
 });
 
 for (const depth of [700, -250]) {
