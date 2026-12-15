@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Schema } from "@milkdown/kit/prose/model";
 import { EditorState, TextSelection } from "@milkdown/kit/prose/state";
-import { structureKeyTransaction } from "../src/client/note-structure.ts";
+import { structureKeyTransaction, structureTabTransaction } from "../src/client/note-structure.ts";
 
 const schema = new Schema({ nodes: {
   doc: { content: "block+" },
   paragraph: { group: "block", content: "inline*" },
-  heading: { group: "block", content: "inline*" },
+  heading: { group: "block", content: "inline*", attrs: { level: { default: 2 } } },
+  blockquote: { group: "block", content: "block+" },
   list_item: { content: "paragraph block*", attrs: { checked: { default: null } } },
   bullet_list: { group: "block", content: "list_item+" },
   ordered_list: { group: "block", content: "list_item+" },
@@ -55,4 +56,33 @@ test("各种空项、兄弟项、内嵌标题及编号组合中，结构操作�
     });
     assert.deepEqual(handled, new Set(["Enter", "Backspace"]));
   }
+});
+
+test("标题、引用、任务与列表交错时，连续结构键保留文字顺序、合法层级及光标", () => {
+  const quote = (...blocks) => schema.node("blockquote", null, blocks);
+  const list = (...items) => schema.node("ordered_list", null, items);
+  const doc = schema.node("doc", null, [
+    heading("前"),
+    quote(heading("内"), list(
+      item(paragraph("甲"), heading("项"), quote(paragraph("乙"), paragraph(""), list(item(paragraph("子"))))),
+      item(paragraph(""), heading("丙"), list(item(paragraph("")), item(paragraph("末")))),
+    ), paragraph("尾")),
+  ]);
+  const keys = ["Enter", "Backspace", "Tab", "Shift+Tab"];
+  const step = (state, key) => {
+    const tr = key.endsWith("Tab") ? structureTabTransaction(state, key === "Shift+Tab") : structureKeyTransaction(state, key);
+    if (!tr) return state;
+    tr.doc.check();
+    assert.equal(tr.doc.textContent, doc.textContent, key + " at " + state.selection.from + " in " + state.doc);
+    assert.ok(tr.selection.empty && tr.selection.$from.parent.isTextblock);
+    return state.apply(tr);
+  };
+  doc.descendants((block, pos) => {
+    if (!block.isTextblock) return;
+    for (let offset = 0; offset <= block.content.size; offset++) {
+      const selection = TextSelection.create(doc, pos + 1 + offset);
+      const state = EditorState.create({ schema, doc, selection });
+      for (const a of keys) for (const b of keys) for (const c of keys) step(step(step(state, a), b), c);
+    }
+  });
 });

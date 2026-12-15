@@ -21,6 +21,10 @@ import { registerGraphTab } from "./tab.ts";
 import { QuestionDocumentAction } from "./QuestionCapture.tsx";
 import { QUESTION_EN, QUESTION_ZH } from "./node-questions-client.ts";
 import { attachQuestionNavigation } from "./question-navigation.ts";
+import { attachPreviewEditor } from "./file-selection.ts";
+import { EditorView } from "@codemirror/view";
+
+attachPreviewEditor(EditorView.findFromDOM);
 
 export const name = "knowledgenet-client";
 
@@ -209,6 +213,10 @@ const DICT_ZH: Record<string, string> = {
   imageViewerTitle: "查看大图",
   imageViewerClose: "关闭",
   imageViewerOpenHint: "点击查看大图",
+  imageLoading: "正在加载图片…",
+  imageLoadRetry: "图片加载失败，点击重试",
+  imageInserting: "正在插入图片…",
+  imageInsertFailed: "插入失败，请重新选择图片",
   editorResultOnly: "只看结果",
   editorPlaceholder: "输入内容…",
   /* 划词浮条 / 收集弹窗（`ChatSelectionBar` ✓）—— 之前是硬编码中文默认值 ✗ */
@@ -219,7 +227,7 @@ const DICT_ZH: Record<string, string> = {
   createNodeFailed: "创建节点失败",
   createNodeDone: "已创建",
   multiLabel: "被添加的知识点",
-  multiDetails: "继续在对话中划词会自动追加",
+  multiDetails: "在对话或文件中继续划词，可追加多个知识点",
   multiAsPrereq: "是否添加为前置",
   addStandalone: "创建独立节点",
   targetSection: "添加为谁的前置",
@@ -231,8 +239,8 @@ const DICT_ZH: Record<string, string> = {
   selectMark: "选择",
   statusPick: "请选择要添加到的知识点",
   addPrereq: "添加为前置…",
-  multiDragHint: "按住拖动可以把它挪开，方便继续在对话里选文字",
-  multiPlaceholder: "在对话中划词，选中的文字会出现在这里",
+  multiDragHint: "拖动弹窗，继续选取文字",
+  multiPlaceholder: "在对话或文件中选中的文字会出现在这里",
   bulkCreateFailed: "创建失败：{done}/{total} 个成功",
   chipNameLabel: "第 {index} 个知识点名称",
   chipRemoveLabel: "移除 {name}",
@@ -558,6 +566,10 @@ const DICT_EN: Record<string, string> = {
   imageViewerTitle: "View image",
   imageViewerClose: "Close",
   imageViewerOpenHint: "Click to view larger",
+  imageLoading: "Loading image…",
+  imageLoadRetry: "Could not load image. Click to retry",
+  imageInserting: "Inserting image…",
+  imageInsertFailed: "Could not insert image. Choose a file again",
   editorResultOnly: "Result only",
   editorPlaceholder: "Type something…",
   /* Chat selection bar / collection dialog ✓ */
@@ -568,7 +580,7 @@ const DICT_EN: Record<string, string> = {
   createNodeFailed: "Could not create the node",
   createNodeDone: "Created",
   multiLabel: "Selected knowledge points",
-  multiDetails: "Keep selecting in the conversation to append more",
+  multiDetails: "Select more text in the chat or a file to add it here",
   multiAsPrereq: "Add as a prerequisite?",
   addStandalone: "Create a standalone node",
   targetSection: "Prerequisite of",
@@ -580,8 +592,8 @@ const DICT_EN: Record<string, string> = {
   selectMark: "Select",
   statusPick: "Pick the knowledge point to add to",
   addPrereq: "Add as prerequisite…",
-  multiDragHint: "Drag to move it aside so you can keep selecting text in the conversation",
-  multiPlaceholder: "Select text in the conversation and it appears here",
+  multiDragHint: "Drag the dialog aside to keep selecting text",
+  multiPlaceholder: "Text selected in a chat or file appears here",
   bulkCreateFailed: "Failed: {done}/{total} created",
   chipNameLabel: "Knowledge point {index} name",
   chipRemoveLabel: "Remove {name}",

@@ -37,8 +37,7 @@ declare module "@deepseek-ai/dsh-client-ui-primitives" {
   /*
    * **宿主共享的 Menu** ✓（`packages/client/ui-primitives/src/Menu.tsx` ✓）。
    *
-   * 本插件只用到"在视口坐标弹一个受控菜单"这一种形态 ✓：`portal` + `getAnchorRect` ✓。
-   * 声明照抄宿主当前实现（安装包 0.2.1-rc.2 的 primitives 导出核对过 ✓），
+   * 当前宿主通过 anchorPoint 定位右键菜单，兼容旧版使用的 getAnchorRect。
    * 类型里出现 `any` 是为了不引入 React 类型依赖 ✓（本仓库 tsconfig 没有 @types/react ✓）。
    */
   export interface DshMenuShortcut {
@@ -96,6 +95,9 @@ declare module "@deepseek-ai/dsh-client-ui-primitives" {
     dense?: boolean;
     compact?: boolean;
     selection?: "check" | "fill";
+    contextual?: boolean;
+    maxVisibleRows?: number;
+    anchorPoint?: { readonly x: number; readonly y: number } | undefined;
     getAnchorRect?: (() => DOMRect | null) | undefined;
     className?: string | undefined;
     listClassName?: string | undefined;

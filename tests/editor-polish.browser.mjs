@@ -222,6 +222,12 @@ test("320px editor keeps nested lists, wide tables and diagrams within the note"
     "111. 三位数起始编号",
     "112. 第二项",
     "",
+    "- ## 嵌套标题",
+    "  - 引用说明",
+    "    > 关键假设",
+    "    > 1. 第一步",
+    "    > 2. 第二步",
+    "",
     "| 符号 | 含义 | 常见维度 |",
     "| --- | --- | --- |",
     "| Q | 查询矩阵 | n × d_k |",
@@ -250,6 +256,8 @@ test("320px editor keeps nested lists, wide tables and diagrams within the note"
       indent: rect("ul ul p").left - rect("ul:has(ul) p").left,
       nestedBottom: getComputedStyle(nested).marginBottom,
       numberGap: rect('ol[start="111"] p').left - rect('ol[start="111"] .ordered').right,
+      listHeadingY: rect(".content-dom > h2").top,
+      listMarkerY: rect(".milkdown-list-item-block:has(.content-dom > h2) .label-wrapper").top,
       codeRight: rect("ul ul ul ul code").right,
       bodyRight: body.getBoundingClientRect().right,
       tableOverflow: strip.scrollWidth - strip.clientWidth,
@@ -265,6 +273,7 @@ test("320px editor keeps nested lists, wide tables and diagrams within the note"
   assert.ok(metrics.indent > 0 && metrics.indent <= 32, JSON.stringify(metrics));
   assert.equal(metrics.nestedBottom, "0px");
   assert.ok(metrics.numberGap >= 2, "编号不能与正文重叠");
+  assert.ok(Math.abs(metrics.listHeadingY - metrics.listMarkerY) < 2, "列表标题和标记首行对齐，不为隐式首段留下空白");
   assert.ok(metrics.codeRight <= metrics.bodyRight, "多层列表内的长行内代码需要折行");
   assert.ok(metrics.tableOverflow > 0, "超宽表格应在自身容器中滚动");
   assert.ok(metrics.radius > 0 && metrics.divider.startsWith("1px solid"), "表格保留圆角及 1px 内部分隔线");
@@ -291,6 +300,31 @@ test("320px editor keeps nested lists, wide tables and diagrams within the note"
   assert.ok(popup.fits, "窄屏搜索语言时菜单留在正文视口内");
   assert.equal(popup.inputBorder, "0px", "搜索框和输入区域共用一圈焦点边框");
   assert.deepEqual(popup.listMargins, ["0px", "0px"], "菜单不使用正文的列表段距");
+  const search = picker.getByRole("combobox");
+  await search.fill("python");
+  await search.dispatchEvent("keydown", { key: "Enter", isComposing: true });
+  await search.dispatchEvent("keydown", { key: "Escape", keyCode: 229 });
+  assert.equal(await search.inputValue(), "python", "输入法选词不提交或清空语言筛选");
+  await search.press("ArrowDown");
+  const highlighted = picker.locator('[role="option"][data-kn-active]');
+  assert.equal(await highlighted.getAttribute("data-language"), "Python");
+  assert.equal(await search.getAttribute("aria-activedescendant"), await highlighted.getAttribute("id"));
+  await search.press("Enter");
+  await picker.waitFor({ state: "hidden" });
+  assert.match(await language.innerText(), /Python/i);
+  await language.click();
+  await search.fill("JavaScript");
+  await search.press("Enter");
+  await picker.waitFor({ state: "hidden" });
+  assert.match(await language.innerText(), /JavaScript/i, "回车选择搜索结果，跳过置顶的已选语言");
+  for (const key of ["Escape", "Tab", "Shift+Tab"]) {
+    await language.click();
+    await search.fill("mermaid");
+    await search.press(key);
+    await picker.waitFor({ state: "hidden" });
+    assert.match(await language.innerText(), /JavaScript/i, key + " 不应修改语言");
+    assert.equal(await language.evaluate(el => el.matches(":focus")), true);
+  }
   assert.deepEqual(errors, []);
 });
 
@@ -340,3 +374,42 @@ for (const width of [430, 350]) {
 function keyOf(button) {
   return button.key ?? "toolbar item";
 }
+
+test("图片链接输入、预览和确认键在 320px 并排，侧栏放宽后图片恢复比例", async t => {
+  const { page, errors } = await openEditor(t, 320, 720, "![1.00]()\n\n" + MARKDOWN);
+  await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 960;
+    canvas.height = 320;
+    const blob = await new Promise(resolve => canvas.toBlob(resolve));
+    const fetch = window.fetch;
+    window.fetch = (url, opts) => new URL(url, location.href).searchParams.get("kind") === "image"
+      ? Promise.resolve(new Response(blob)) : fetch(url, opts);
+  });
+  const edit = page.locator(".milkdown-image-block .image-edit");
+  await edit.locator(".link-input-area").fill("image/photo.png");
+  await edit.locator(".image-preview img").waitFor();
+  const sizes = await edit.evaluate(el => {
+    const box = s => el.querySelector(s).getBoundingClientRect();
+    const parent = el.getBoundingClientRect();
+    const link = box(".link-input-area");
+    const preview = box(".image-preview img");
+    const confirm = box(".confirm");
+    return { spill: el.scrollWidth - el.clientWidth, textWidth: link.width, previewWidth: preview.width,
+      separate: link.right <= preview.left && preview.right <= confirm.left,
+      inside: confirm.top >= parent.top && confirm.bottom <= parent.bottom && confirm.right <= parent.right };
+  });
+  assert.ok(sizes.spill <= 1 && sizes.textWidth > 88 && sizes.previewWidth <= 34 && sizes.separate && sizes.inside,
+    JSON.stringify(sizes));
+  await edit.locator(".confirm").click();
+  const image = page.locator('.image-wrapper[data-kn-image="ready"] img');
+  await image.waitFor();
+  const width = (await image.boundingBox()).width;
+  assert.ok(width > 240 && width < 320);
+  await page.locator("#app").evaluate(el => { el.style.width = "840px"; });
+  await page.waitForFunction(() => document.querySelector("#app > div > div").shadowRoot
+    .querySelector(".image-wrapper img").getBoundingClientRect().width > 520);
+  const wider = await image.boundingBox();
+  assert.ok(Math.abs(wider.width - 3 * wider.height) < 2);
+  assert.deepEqual(errors, []);
+});

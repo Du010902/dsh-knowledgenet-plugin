@@ -1217,49 +1217,65 @@
   gap: 1px;
   width: 210px;
   max-height: 264px;
-  padding: 4px;
+  padding: 5px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 5px;
+  scrollbar-width: thin;
   border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--dsw-alias-bg-layer-1);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 14%);
+  box-shadow: var(--kn-popup-shadow);
 }
 
 .kn-table-menu-sep {
+  flex: none;
   height: 1px;
-  margin: 3px 4px;
+  margin: 3px 5px;
   background: var(--dsw-alias-border-l1);
 }
 
 .kn-table-menu-item {
-  display: flex;
-  gap: 8px;
+  display: grid;
+  flex: none;
+  grid-template-columns: 14px minmax(0, 1fr) auto;
+  column-gap: 8px;
   align-items: center;
+  box-sizing: border-box;
   width: 100%;
-  padding: 5px 8px;
+  min-height: 30px;
+  padding: 6px 8px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 7px;
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
-  font-size: 12px;
-  text-align: left;
+  font-size: 12.5px;
+  line-height: 18px;
+  text-align: start;
   cursor: pointer;
 }
+
+.kn-table-menu-item > svg { display: block; }
+.kn-table-menu-item:enabled:not(.is-danger, .is-active) > svg { color: var(--secondary); }
+.kn-table-menu-item:not(.is-danger):enabled:is(:hover, :focus-visible) > svg { color: var(--accent); }
 
 .kn-table-menu-item:hover,
 .kn-table-menu-item:focus-visible {
   background: var(--kn-hover, color-mix(in srgb, var(--dsw-alias-label-primary) 8%, transparent));
 }
 
-.kn-table-menu-item:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
+.kn-root .kn-editor .kn-table-menu-item:focus-visible {
+  outline: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   outline-offset: -1px;
+  background: var(--accent-faint);
 }
 
 /* 当前列的对齐：点亮（不是"选中整块"那种重反馈 ✓） */
 .kn-table-menu-item.is-active {
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 14%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
 }
 
 /* 危险操作（删行/删列）用警示色，且文字已写明对象 ✓ */
@@ -1267,15 +1283,15 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
-.kn-table-menu-item.is-danger:hover {
-  background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 14%, transparent);
+.kn-root .kn-editor .kn-table-menu-item.is-danger:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+  outline-color: color-mix(in srgb, currentColor 45%, transparent);
 }
 
 .kn-table-menu-label {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* 移动类动作：位置与插入/删除分开读 ✓ */
@@ -1290,7 +1306,8 @@
 
 /* 动不了（边界 / 表头 / 多选或合并）：禁用 + 右侧一句"为什么" ✓ */
 .kn-table-menu-item:disabled {
-  opacity: 0.55;
+  opacity: 1;
+  color: var(--muted);
   cursor: default;
 }
 
@@ -1299,11 +1316,19 @@
 }
 
 .kn-table-menu-why {
-  margin-left: auto;
-  padding-left: 8px;
-  color: var(--dsw-alias-state-idle-primary);
-  font-size: 10px;
-  white-space: nowrap;
+  grid-column: 2 / -1;
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 1.42;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+@media (forced-colors: active) {
+  .kn-root .kn-editor .kn-table-menu-item:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .kn-table-menu { animation: kn-table-in 110ms ease-out; }
+  @keyframes kn-table-in { from { opacity: 0; } }
 }
 
 .kn-editor-text {

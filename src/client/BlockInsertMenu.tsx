@@ -9,7 +9,8 @@
  * 条目**不是手写的** ✓：`block-insert.ts` 从 Crepe 官方 `buildMenu` 快照读出
  * label / icon / onRun ✓（命令与旧斜杠菜单同源 ✓）；这里只做**分组排序 + 中文文案 + 图标着色** ✓。
  */
-import { useCallback, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { Menu, type DshMenuEntry } from "@deepseek-ai/dsh-client-ui-primitives";
 
@@ -20,6 +21,43 @@ import {
   themeBlockMenuIcon,
   type BlockMenuGroupData,
 } from "./block-insert.ts";
+
+// Keep the 14px host icon column. A consistent stroke makes the list variants,
+// adjacent heading levels and code/formula actions legible at this size.
+const blockPaths: Record<string, string> = {
+  text: "M3 6V3h14v3M10 3v14M7 17h6",
+  image: "M5 3h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 11 4-4 3 3 3.5-4 3.5 4M7.5 6.5h.1",
+  code: "m6 5-4.5 5L6 15m8-10 4.5 5-4.5 5M12 3 8 17",
+  math: "M16 6V3H4l6 7-6 7h12v-3",
+  table: "M4 3h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm-2 5h16M2 12.5h16M8 8v9",
+  quote: "M8 4C5 5 3 7 3 11v4h5v-5H3m14-6c-3 1-5 3-5 7v4h5v-5h-5",
+  divider: "M2 10h16M9 4h2M9 16h2",
+  "bullet-list": "M3 4h.2M3 10h.2M3 16h.2M7 4h10M7 10h10M7 16h10",
+  "ordered-list": "m2 4 1.5-1v5M2 8h3m-3 5c0-2.2 3-2.2 3-.4 0 1.1-1.8 2.5-3 4.4h3M9 5h9m-9 5h9m-9 5h9",
+  "task-list": "M5 3h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm1 7 3 3 5-6",
+};
+
+/** Markdown markers hint at the faster way to start a block on an empty line.
+ * They are visual aids, so do not expose them as ARIA key combinations. */
+const markdownMarkers: Record<string, string> = {
+  h1: "#", h2: "##", h3: "###", h4: "####", h5: "#####", h6: "######",
+  quote: ">", divider: "---", code: "```", math: "$$",
+  "bullet-list": "-", "ordered-list": "1.", "task-list": "- [ ]",
+};
+
+function BlockIcon({ id, fallback }: { id: string; fallback: string }) {
+  if (/^h[1-6]$/.test(id)) {
+    return <span aria-hidden="true" style={{ fontSize: 11, fontWeight: 650, lineHeight: "14px", fontVariantNumeric: "tabular-nums" }}>
+      {id.toUpperCase()}
+    </span>;
+  }
+  if (Object.hasOwn(blockPaths, id)) {
+    return <svg width="14" height="14" viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor"
+      strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.7"><path d={blockPaths[id]} /></svg>;
+  }
+  return <span aria-hidden="true" style={{ display: "inline-flex", width: 14, height: 14 }}
+    dangerouslySetInnerHTML={{ __html: themeBlockMenuIcon(fallback) }} />;
+}
 
 /** 菜单的屏幕坐标（= 右键落点 / ＋ 手柄右侧 ✓） */
 export interface BlockInsertMenuPoint {
@@ -48,6 +86,7 @@ export function BlockInsertMenu(props: {
   onClose: () => void;
 }): ReactNode {
   const { x, y, groups } = props;
+  const [mount, setMount] = useState<HTMLSpanElement | null>(null);
   /*
    * 文案函数**每次渲染都可能是新的** ✗（父组件 `makeTranslator` 的结果）⇒ **不许进依赖数组** ✗：
    * 仓库既有口径是 ref 现取 ✓（`tests/client-effect-hygiene.test.mjs` 会拦裸 `t` ✓）。
@@ -84,20 +123,12 @@ export function BlockInsertMenu(props: {
       });
       for (const item of group.items) {
         const textKey = blockMenuTextKey(item.key);
+        const marker = markdownMarkers[item.key];
         entries.push({
           id: item.key,
           label: textKey === null ? item.label : tRef.current(textKey),
-          icon: (
-            /*
-             * 图标是 Crepe 的静态 SVG 字符串 ✓（可信、内联在插件产物里 ✓）：
-             * 直接包一层 span，让宿主 `.itemIcon svg` 的 14px 尺寸生效 ✓；
-             * `fill="currentColor"` 由 `themeBlockMenuIcon` 补上 ✓（暗色主题下可见 ✓）。
-             */
-            <span
-              style={{ display: "inline-flex", width: "14px", height: "14px" }}
-              dangerouslySetInnerHTML={{ __html: themeBlockMenuIcon(item.icon) }}
-            />
-          ),
+          icon: <BlockIcon id={item.key} fallback={item.icon} />,
+          ...(typeof marker === "string" ? { shortcut: { keys: [marker] } } : {}),
         });
       }
     }
@@ -113,19 +144,29 @@ export function BlockInsertMenu(props: {
    * 另外宿主 Menu 关闭时也会渲染一个零尺寸锚点外壳 ⇒ 关掉就不渲染，省一层 DOM ✓。
    */
   if (!props.open || items.length === 0) return null;
-  return (
-    <Menu
-      open
-      anchor={null}
-      items={items}
-      portal
-      autoFocus
-      dense
-      align="start"
-      side="bottom"
-      getAnchorRect={getAnchorRect}
-      onSelect={props.onSelect}
-      onClose={props.onClose}
-    />
+  // CSS anchors must share a tree and precede the popup in document order.
+  // Mount the wrapper first; opening both portals in one commit appends
+  // the popup before its anchor and Chromium pins it to the far-right edge.
+  const rows = Math.max(6, Math.floor((Math.max(y, window.innerHeight - y) - 28) / 30));
+  return createPortal(
+    <span style={{ display: "contents" }} ref={setMount}>
+      {mount && <Menu
+        open
+        anchor={null}
+        items={items}
+        portal
+        contextual
+        anchorPoint={{ x, y }}
+        maxVisibleRows={rows}
+        autoFocus
+        dense
+        align="start"
+        side="bottom"
+        getAnchorRect={getAnchorRect}
+        onSelect={props.onSelect}
+        onClose={props.onClose}
+      />}
+    </span>,
+    document.body,
   );
 }

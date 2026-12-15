@@ -45,8 +45,20 @@ test("表格菜单随可见区域收窄，键盘操作始终作用于当前表�
   const items = menu.locator("button:enabled");
   await page.keyboard.press("End");
   assert.ok(await items.last().evaluate(item => item.matches(":focus")));
+  assert.ok(await menu.evaluate(el => [...el.querySelectorAll("button")].every(button =>
+    button.querySelector("svg").getBoundingClientRect().width >= 13 &&
+    [...button.querySelectorAll("span")].every(text => text.scrollWidth <= text.clientWidth + 1))),
+  "窄窗口不能压扁移动图标，也不能让禁用原因盖住操作名称");
+  assert.equal(await menu.getByRole("menuitemradio", { checked: true }).count(), 1);
   await page.keyboard.press("Home");
   assert.ok(await items.first().evaluate(item => item.matches(":focus")));
+  for (const key of ["Tab", "Shift+Tab", "Shift+F10"]) {
+    await page.keyboard.press(key);
+    await menu.waitFor({ state: "hidden" });
+    assert.ok(await page.locator(".ProseMirror").evaluate(el => el.matches(":focus")), key + " 应当回到单元格");
+    await page.keyboard.press("Shift+F10");
+    await menu.locator("button:focus").waitFor();
+  }
   await page.keyboard.press("Escape");
   await menu.waitFor({ state: "hidden" });
   assert.ok(await page.locator(".ProseMirror").evaluate(el => el.matches(":focus")));

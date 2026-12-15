@@ -1,5 +1,5 @@
 /**
- * 对话里划词 → 浮条（添加前置 / 多选）→ 选目标节点（推荐 + 搜索）→ 写入。
+ * 对话和工作区文件划词 → 选目标节点（推荐 + 搜索）→ 记疑问或添加前置。
  *
  * 设计要点：
  * - **不碰宿主的业务 DOM**：只读宿主给的稳定标记（`[data-conversation-content]` /
@@ -39,7 +39,10 @@ import { notifyLibraryChanged, readCurrentContext, readNodeTitle } from "./curre
 import { QuestionCapture } from "./QuestionCapture.tsx";
 import { QUESTION_ZH } from "./node-questions-client.ts";
 import { chatQuestionSource, chatTurnGroup } from "./question-navigation.ts";
+import { fileName, previewAnchor, previewStillOpen, selectedFileText, type PreviewSelection } from "./file-selection.ts";
+import { UiIcon } from "./PanelDetails.tsx";
 import type { ChatQuestionSource, QuestionGroupSourceInput } from "../shared/node-questions.ts";
+type CaptureSource = ChatQuestionSource | PreviewSelection["source"];
 
 /** 浮条当前的落点与所属浮层（`host` = 宿主的划词浮层；`null` = 自己定位 ✓） */
 interface SelectionBarState {
@@ -47,8 +50,9 @@ interface SelectionBarState {
   y: number;
   text: string;
   host: HTMLElement | null;
-  questionSource?: ChatQuestionSource;
-  /** 一级（对话轮次）草稿 ✓：标题 = 该轮用户提问摘录 ✓（2026-11-30 两级疑问 ✓） */
+  file?: PreviewSelection;
+  questionSource?: CaptureSource;
+  /** 聊天按轮次分组，文件按来源文档分组。 */
   turnGroup?: { title: string; source: QuestionGroupSourceInput };
 }
 
@@ -140,6 +144,23 @@ const STYLE_ID = "knowledgenet-selection-style";
 /** 搜索框的 id（`<label htmlFor>` 要指到它上面） */
 const PICK_SEARCH_ID = "knowledgenet-pick-search";
 
+/** File selections are rendered independently of the host's chat quote capsule. */
+const documentActionCss = `
+.kn-sel-bar[data-file] { z-index: 10001; gap: 2px; padding: 3px; box-sizing: border-box;
+  color: var(--dsw-alias-label-primary); border-radius: 12px; background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l1); box-shadow: 0 2px 6px rgb(0 0 0 / 6%), 0 8px 20px rgb(0 0 0 / 10%); }
+.kn-sel-bar[data-file] .kn-sel-action { gap: 5px; padding: 5px 9px; border-radius: 8px; min-height: 28px;
+  font-size: 12.5px; line-height: 18px; font-weight: 500; box-shadow: none; background: transparent; }
+.kn-sel-bar[data-file] svg { flex: none; color: var(--dsw-alias-brand-primary); }
+[data-question-document-action] { background: transparent; }
+.kn-sel-bar[data-file] .kn-sel-action:is(:hover,:focus-visible), [data-question-document-action]:is(:hover,:focus-visible) {
+  background: color-mix(in srgb, var(--dsw-alias-brand-primary) 10%, transparent); }
+.kn-sel-bar[data-file] .kn-sel-action:focus-visible { outline: 1px solid var(--dsw-alias-brand-primary); outline-offset: -1px; }
+@media (prefers-reduced-motion: no-preference) {
+  .kn-sel-bar[data-file] .kn-sel-action, [data-question-document-action] { transition: background-color 100ms ease; }
+}
+`;
+
 function ensureStyle(): void {
   if (typeof document === "undefined") return;
   const rules = [
@@ -189,6 +210,7 @@ function ensureStyle(): void {
     ".kn-sel-bar-float { position: fixed; z-index: 10001; transform: translateX(-50%); }",
     ".kn-sel-bar-float { width: max-content; max-width: calc(100vw - 16px); }",
     ".kn-sel-bar-float .kn-sel-action { overflow-wrap: anywhere; }",
+    documentActionCss,
     /*
      * 「收集知识点」弹窗的标签组（形态照设计稿 `knowledgenet-multiselect-design.html`）：
      * 一个标签对应一个待建的知识点，可改名、删除。继续划词即可追加。
@@ -475,7 +497,7 @@ const CHAT_LITERAL: Record<string, string> = {
   createNodeFailed: "创建节点失败",
   createNodeDone: "已创建",
   multiLabel: "被添加的知识点",
-  multiDetails: "继续在对话中划词会自动追加",
+  multiDetails: "在对话或文件中继续划词，可追加多个知识点",
   multiAsPrereq: "是否添加为前置",
   addStandalone: "创建独立节点",
   targetSection: "添加为谁的前置",
@@ -487,8 +509,8 @@ const CHAT_LITERAL: Record<string, string> = {
   selectMark: "选择",
   statusPick: "请选择要添加到的知识点",
   addPrereq: "添加为前置…",
-  multiDragHint: "按住拖动可以把它挪开，方便继续在对话里选文字",
-  multiPlaceholder: "在对话中划词，选中的文字会出现在这里",
+  multiDragHint: "拖动弹窗，继续选取文字",
+  multiPlaceholder: "在对话或文件中选中的文字会出现在这里",
   bulkCreateFailed: "创建失败：{done}/{total} 个成功",
   chipNameLabel: "第 {index} 个知识点名称",
   chipRemoveLabel: "移除 {name}",
@@ -535,8 +557,10 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
    */
   const barHostRef = useRef<HTMLElement | null>(null);
   barHostRef.current = bar?.host ?? null;
+  const previewRef = useRef<PreviewSelection | undefined>(undefined);
+  previewRef.current = bar?.file;
   const [questionCapture, setQuestionCapture] = useState<{
-    source: ChatQuestionSource;
+    source: CaptureSource;
     title: string;
     group?: { title: string; source: QuestionGroupSourceInput };
   }>();
@@ -553,6 +577,8 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<Array<{ id: string; title: string; path?: string }>>([]);
   const searchRequest = useRef<AbortController | null>(null);
+  const searchComposing = useRef(false);
+  const lastQuery = useRef("");
   const libraryRequest = useRef<AbortController | null>(null);
   const [searching, setSearching] = useState(false);
   /**
@@ -629,7 +655,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
     }
   })();
   // 每次打开都有独立身份，防止切换会话后旧请求改到新的弹窗。
-  const batchRef = useRef<{ scope: string; root: string } | null>(null);
+  const batchRef = useRef<{ scope: string; root: string; fileSession?: string } | null>(null);
   /** 多选弹窗是否打开 */
   const [multiOpen, setMultiOpen] = useState(false);
   /** 每条划词对应一个可改名的标签。 */
@@ -767,6 +793,8 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
   /** 关掉多选弹窗（顺带清空标签 ✓） */
   const closeMulti = (): void => {
     batchRef.current = null;
+    lastQuery.current = "";
+    searchComposing.current = false;
     searchRequest.current?.abort();
     libraryRequest.current?.abort();
     setQuery("");
@@ -1051,7 +1079,8 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
      * 抽成独立函数后我漏了声明 ⇒ `ReferenceError: sessionId is not defined` ✗
      * —— 而它抛在 `try` 之前 ⇒ 被上层 catch 成"threw"，节点一个都没建 ✓（用户实测"点了没反应" ✓）。
      */
-    const sessionId = domSessionId();
+    const fileSession = batchRef.current?.fileSession;
+    const sessionId = fileSession ?? domSessionId();
     /*
      * **工作区路径的三个来源，按可靠度取**（重构时我把第 2 个来源丢了 ⇒ 才会出现"找不到当前工作区" ✗）：
      *  1. DOM 现读（最准：当前选中会话所属的工作区分组 ✓）；
@@ -1075,11 +1104,11 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
       return { root: published.libraryRoot, createPath: "" };
     }
     const publishedPath = published?.workspacePath ?? "";
-    const workspacePath = domWorkspacePath();
+    const workspacePath = fileSession ? "" : domWorkspacePath();
     const sessionKey = `${sessionId ?? ""}|`;
     const snapshotPath = lastScopeRef.current.startsWith(sessionKey) ? pathRef.current : "";
     const effectivePath = [workspacePath, publishedPath, snapshotPath].map((v) => v.trim()).find((v) => v !== "") ?? "";
-    if (effectivePath === "") {
+    if (effectivePath === "" && !fileSession) {
       return { root: "", createPath: "" };
     }
     try {
@@ -1090,7 +1119,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
         if (bySession.ok) resolvedRoot = bySession.root;
         else createPath = bySession.createPath;
       }
-      if (resolvedRoot === "") {
+      if (resolvedRoot === "" && effectivePath) {
         const byWorkspace = await ask(`root=${encodeURIComponent(effectivePath)}`);
         if (byWorkspace.ok) resolvedRoot = byWorkspace.root;
         else if (createPath === "") createPath = byWorkspace.createPath;
@@ -1138,10 +1167,19 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
     ensureStyle();
     ensureGraphMenuStyle(document);
 
-    const selectionInfo = (): { ok: true; text: string; x: number; y: number; root: Element | null } | { ok: false; reason: string } => {
+    const selectionInfo = (): { ok: true; text: string; x: number; y: number; root: Element | null; file?: PreviewSelection } | { ok: false; reason: string } => {
       try {
         const selection = window.getSelection();
         if (selection === null || selection.isCollapsed || selection.rangeCount === 0) return { ok: false, reason: "no-selection" };
+        const range = selection.getRangeAt(0);
+        const inPreview = (node: Node) => (node instanceof Element ? node : node.parentElement)
+          ?.closest("[data-textpreview-url], [data-textpreview-state]");
+        if (inPreview(range.startContainer) || inPreview(range.endContainer)) {
+          const file = selectedFileText(selection);
+          const anchor = file && previewAnchor(file);
+          if (!file || !anchor) return { ok: false, reason: "outside-file-body" };
+          return { ok: true, file, text: file.text, ...anchor, root: file.preview };
+        }
         const text = normalizeSnippet(selection.toString());
         /* 单字也算数：中文里「熵 / 场 / 秩」这种一个字的考点是正常输入 ✓（只有空选区才拒绝） */
         if (text.length === 0) return { ok: false, reason: "too-short" };
@@ -1168,8 +1206,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
          * 现象：在「收集知识点」弹窗里按住鼠标划一段文字（哪怕只是想复制），
          * 松手就被当成一次划词 ⇒ 那段文字被追加成一个"待建知识点" ✗（用户明确说这不合理）。
          *
-         * 期望的语义（用户原话）：**只有对话正文里的选中**才等于"要添加的知识点" ✓。
-         * 所以这里按"选区祖先落在自己的弹窗/浮条里"排除 ——
+         * 对话正文和文件正文都能追加，弹窗里的文字不能再次成为候选。
          * 弹窗本体与浮条都是 portal 到 `document.body` 的 **light DOM**，
          * 选区锚点节点一定在它们内部 ⇒ `closest` 直接可用 ✓（不需要 `composedPath` 那套 Shadow 处理）。
          *
@@ -1180,23 +1217,11 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
           && element.closest(".kn-pick-dialog, .kn-sel-bar") !== null) {
           return { ok: false, reason: "in-own-ui" };
         }
-        /*
-         * **白名单：只有「对话正文」里的选中才算划词** ✓（用户两次强调的语义）。
-         *
-         * 之前一直是"排除法"（排除输入框 / 侧栏 / 自家弹窗），排除不到的角落就会**凭空弹出浮条** ✗：
-         * 用户实测"我什么都没做，它怎么自己弹出来了"—— 例如在右侧面板里选中一段文字，
-         * 而面板是 **Shadow DOM**：`closest` 跨不过影子边界，前面几条排除全部判不中 ✗。
-         *
-         * 宿主在对话内容容器上给了稳定属性（`ConversationContent.tsx:192-194`）：
-         * `data-conversation-content` / `data-conversation-region="chat"` / `data-conversation-session`。
-         * 对话正文在 **light DOM** ⇒ `closest` 直接可用 ✓；面板/侧栏在 Shadow DOM ⇒ 天然判不中 ✓。
-         *
-         * **兜底**：整页找不到这个容器时（宿主改了结构、或不是对话页）退回"只用排除法"，
-         * 不让功能整个失效 ✗。
-         */
+        // 文件已在上方用文档槽位确认。聊天仍按对话容器做白名单。
         const conversation = document.querySelector("[data-conversation-content]");
         if (conversation !== null && (element === null || typeof element.closest !== "function"
-          || element.closest("[data-conversation-content]") === null)) {
+          || element.closest("[data-conversation-content]") === null
+          || !element.closest("[data-conversation-content]")?.contains(range.commonAncestorContainer))) {
           return { ok: false, reason: "outside-conversation" };
         }
         const rect = selection.getRangeAt(0).getBoundingClientRect();
@@ -1214,7 +1239,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
       }
     };
 
-    const onMouseUp = (event: MouseEvent): void => {
+    const onMouseUp = (event: MouseEvent | KeyboardEvent): void => {
       /*
        * **先判"有没有选中文字"，再问宿主**。
        *
@@ -1224,8 +1249,9 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
        * 现在没有有效选区就直接返回，一个请求都不发 ✓。
        */
       // 拖动弹窗产生的那次 mouseup：不是划词，直接忽略 ✗（用户实测：每拖一次就多一行 ✓）
-      if (draggingRef.current) return;
+      if (draggingRef.current || (event instanceof MouseEvent && event.button !== 0)) return;
       const info = selectionInfo();
+      if (event instanceof KeyboardEvent && (!info.ok || !info.file)) return;
       if (info.ok === false) {
         /*
          * 没选中文字 ⇒ **收起浮条** ✓（但不动弹窗：用户可能正在弹窗里点按钮 ✓）。
@@ -1245,7 +1271,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
        */
       const press = pressRef.current;
       pressRef.current = null;
-      if (press !== null) {
+      if (press !== null && event instanceof MouseEvent) {
         if (press.inside) {
           report("blocked-by-gate", { source: "press-inside-bar" });
           return;
@@ -1285,6 +1311,9 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
        */
       if (batchRef.current && !isCurrentBatch(batchRef.current)) return;
       if (collecting.current) {
+        const session = info.file?.owner.sessionId ?? info.root?.getAttribute("data-conversation-session");
+        const active = batchRef.current?.fileSession ?? domSessionId();
+        if (session && active && session !== active) return;
         const text = info.text.trim();
         if (text === "" || busyRef.current) return;
         setChips((current) => appendChips(current, text));
@@ -1302,14 +1331,21 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
        * 至于"写入目标在哪"，等用户真的点创建时再解析 ✓（`createStandalone` 自己会做 ✓），
        * 所以显示路径上**一次网络请求都不需要** ✓。
        */
-      let hasWorkspace = domWorkspacePath().trim() !== "";
+      const fileSession = info.file?.owner.sessionId;
+      let hasWorkspace = domWorkspacePath().trim() !== "" && (!fileSession || fileSession === domSessionId());
       let published = null as ReturnType<typeof readCurrentContext>;
       try {
-        published = readCurrentContext(domSessionId());
+        published = readCurrentContext(fileSession ?? domSessionId());
         if (!hasWorkspace) {
           hasWorkspace = (published?.libraryRoot ?? "").trim() !== "" || (published?.workspacePath ?? "").trim() !== "";
         }
       } catch { /* 仍可使用 DOM 判定 */ }
+      if (fileSession && !hasWorkspace) {
+        // The left sidebar can be collapsed. Only accept a workspace associated
+        // with this document's session, never a selected but unrelated workspace.
+        const items = (snapRef.current as { items?: Array<{ sessionIds?: string[]; path?: string }> })?.items;
+        hasWorkspace = Boolean(items?.some(item => item.path && item.sessionIds?.includes(fileSession)));
+      }
       if (!hasWorkspace) {
         report("blocked-by-gate", { source: "no-workspace" });
         setBar(null);
@@ -1337,10 +1373,12 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
        */
       // 记下浮条属于哪个「会话|工作区」✓ —— 之后只要这个作用域变了就收起（切换会话/仓库 ✓）
       barScopeRef.current = `${domSessionId() ?? ""}|${domWorkspacePath()}`;
-      /*
-       * **优先挂进宿主那条浮层** ✓（和「引用」并排 = 一条浮条，不再重叠 ✓）；
-       * 宿主没开浮层时 `host` 为 `null`，退回"自己浮在选区上方"✓（外观仍是同一颗胶囊 ✓）。
-       */
+      if (info.file) {
+        const { owner, source } = info.file;
+        setBar({ x: info.x, y: info.y, text: info.text, host: null, file: info.file, questionSource: source,
+          turnGroup: { title: fileName(owner.absolutePath), source: owner } });
+        return;
+      }
       const showBar = (host: HTMLElement | null): void => {
         if (gateAllowedRef.current !== true) return;
         const selection = window.getSelection();
@@ -1376,11 +1414,29 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
           same = false;
         }
         if (!same) return;
-        showBar(hostSelectionSurface(info.root));
+        if (window.getSelection()?.anchorNode && info.root?.contains(window.getSelection()?.anchorNode ?? null)) {
+          showBar(hostSelectionSurface(info.root));
+        } else if (!info.root) showBar(null);
       });
     };
 
-    document.addEventListener("mouseup", onMouseUp);
+    // Read-only viewers may stop the bubbling mouseup. Never consume their event.
+    document.addEventListener("mouseup", onMouseUp, true);
+    let extending = false;
+    const onSelectionKey = (event: KeyboardEvent) => {
+      if (event.isComposing || event.keyCode === 229 || event.repeat || event.defaultPrevented) return;
+      if (event.key !== "Shift" && !((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "a")) return;
+      if (event.key === "Shift" && !extending) return;
+      extending = false;
+      if (event.target instanceof Element && event.target.closest("input, textarea, .kn-pick-dialog, [contenteditable=true]")) return;
+      const selection = window.getSelection();
+      if (!selection?.rangeCount || selection.isCollapsed) return;
+      const start = selection.getRangeAt(0).startContainer;
+      if (!(start instanceof Element ? start : start.parentElement)?.closest("[data-textpreview-url]")) return;
+      suppressBarRef.current = false;
+      onMouseUp(event);
+    };
+    document.addEventListener("keyup", onSelectionKey);
 
     /**
      * 这个事件是不是发生在**浮条自己身上**？
@@ -1453,6 +1509,13 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
       }
     };
 
+    const selectionTextAtPress = () => {
+      const selection = window.getSelection();
+      if (!selection || selection.isCollapsed) return "";
+      const node = selection.anchorNode;
+      return (node instanceof Element ? node : node?.parentElement)?.closest("[data-textpreview-url]")
+        ? selectedFileText(selection)?.text ?? "" : normalizeSnippet(selection.toString());
+    };
     const onPressCapture = (event: MouseEvent): void => {
       const inside = insideBar(event);      /* 用户开始新的交互 ⇒ 解除"切换后禁止弹出"（这是新的一次划词机会 ✓） */
       /* 按在同一条宿主浮层里（「引用」等）⇒ 也是"同一条浮条"，不能收 ✓（见上面的 ⚠️ 说明） */
@@ -1461,7 +1524,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
       pressRef.current = {
         x: event.clientX,
         y: event.clientY,
-        text: inside ? "" : normalizeSnippet(window.getSelection()?.toString() ?? "").trim(),
+        text: inside ? "" : selectionTextAtPress(),
         inside,
         /* 按下那一刻光标是不是已经在**已有选区**里（两种序列的意图完全不同，见 `onMouseUp`）✓ */
         insideSelection: inside ? false : pointInsideSelection(event.clientX, event.clientY),
@@ -1497,7 +1560,9 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
      * 既然我们现在跟它并排显示，键位也得一样 ✓ —— 否则按 Esc 只收掉「引用」、我们的胶囊还留着 ✗。
      */
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setBar(null);
+      if (event.key === "Shift" || event.key === "Escape") extending = false;
+      if (event.shiftKey && /^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(event.key)) extending = true;
+      if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) setBar(null);
     };
     document.addEventListener("keydown", onKeyDown);
 
@@ -1510,6 +1575,7 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
      */
     const checkScope = (): void => {
       if (batchRef.current) isCurrentBatch(batchRef.current);
+      if (previewRef.current && !previewStillOpen(previewRef.current)) setBar(null);
       if (barScopeRef.current === "") return;
       const scope = `${domSessionId() ?? ""}|${domWorkspacePath()}`;
       if (scope !== barScopeRef.current) {
@@ -1534,7 +1600,8 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
       /* **必须成对移除** ✗：漏掉 selectionchange 会让每次卸载都泄漏一个 document 级监听 ✓ */
       document.removeEventListener("selectionchange", onSelectionChange);
       document.removeEventListener("keydown", onKeyDown);
-      document.removeEventListener("mouseup", onMouseUp);
+      document.removeEventListener("mouseup", onMouseUp, true);
+      document.removeEventListener("keyup", onSelectionKey);
       document.removeEventListener("pointerdown", onPressCapture, true);
       document.removeEventListener("mousedown", onPressCapture, true);
     };
@@ -1558,6 +1625,39 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [scopeWatchActive]);
+
+  const file = bar?.file;
+  useLayoutEffect(() => {
+    if (!file) return;
+    let frame = 0;
+    const refresh = () => {
+      frame = 0;
+      const selection = window.getSelection();
+      const current = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
+      const anchor = current && current.startContainer === file.range.startContainer
+        && current.endContainer === file.range.endContainer && current.startOffset === file.range.startOffset
+        && current.endOffset === file.range.endOffset && !current.collapsed && previewAnchor(file);
+      setBar(previous => {
+        if (previous?.file !== file) return previous;
+        if (!anchor) return null;
+        return previous.x === anchor.x && previous.y === anchor.y ? previous : { ...previous, ...anchor };
+      });
+    };
+    const schedule = () => { frame ||= requestAnimationFrame(refresh); };
+    const resize = new ResizeObserver(schedule);
+    resize.observe(file.body);
+    resize.observe(file.button);
+    document.addEventListener("scroll", schedule, true);
+    document.addEventListener("selectionchange", schedule);
+    window.addEventListener("resize", schedule);
+    return () => {
+      cancelAnimationFrame(frame);
+      resize.disconnect();
+      document.removeEventListener("scroll", schedule, true);
+      document.removeEventListener("selectionchange", schedule);
+      window.removeEventListener("resize", schedule);
+    };
+  }, [file]);
 
   /**
    * 挂在宿主浮层里时，**浮条跟着宿主一起收** ✓。
@@ -1594,6 +1694,8 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
    * 取不到就置 `null`，此时一个推荐都不显示 ✓。
    */
   const pickerTarget = (): { root?: string; sessionId?: string } => {
+    const fileSession = batchRef.current?.fileSession;
+    if (fileSession) return libraryKeyRef.current ? { root: libraryKeyRef.current } : { sessionId: fileSession };
     const sessionId = domSessionId() ?? props.sessionId;
     const context = readCurrentContext(sessionId ?? null);
     const root = libraryKeyRef.current || context?.libraryRoot || domWorkspacePath() || context?.workspacePath
@@ -1665,6 +1767,9 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
 
   /** 调宿主：搜索可选目标节点 */
   const doSearch = async (text: string): Promise<void> => {
+    // Chromium can send both compositionend and a final input for one word.
+    if (searchComposing.current || lastQuery.current === text) return;
+    lastQuery.current = text;
     searchRequest.current?.abort();
     setResults([]);
     setError(null);
@@ -1829,9 +1934,9 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
         * - `bar.host === null` ⇒ 自己浮在选区上方（宿主没装「引用」插件时的兜底 ✓）。
         */}
       {bar === null || gateAllowedRef.current !== true ? null : createPortal(
-        <div className={barClassName} style={bar.host === null ? {
+        <div className={barClassName} data-file={bar.file ? "" : undefined} style={bar.host === null ? {
           left: 0,
-          top: Math.max(8, bar.y - 40),
+          top: bar.file ? bar.y : Math.max(8, bar.y - 40),
           translate: `clamp(50% + 8px, ${bar.x}px, 100vw - 50% - 8px)`,
         } : undefined}>
           <button
@@ -1848,28 +1953,32 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                * 现读选区优先；**读不到就回落到浮条弹出时记下的原文** ✓
                * （旧实现只现读 ⇒ 选区一旦被清掉就 `return`，用户看到的就是"点了没反应" ✗）。
                */
-              const live = normalizeSnippet(window.getSelection()?.toString() ?? "").trim();
+              if (bar.file && !previewStillOpen(bar.file)) { setBar(null); return; }
+              const live = bar.file ? bar.file.text : normalizeSnippet(window.getSelection()?.toString() ?? "").trim();
               const text = live === "" ? bar.text : live;
               if (text === "") return;
               openedWithKeyboard.current = event.detail === 0;
               /* 打开弹窗：当前这段文字就是第一个标签 ✓（之后继续划词会往后追加 ✓） */
               setChips(appendChips([], text));
-              batchRef.current = { scope: batchScope(), root: "" };
+              batchRef.current = { scope: batchScope(), root: "", ...(bar.file ? { fileSession: bar.file.owner.sessionId } : {}) };
               setError(null);
+              if (bar.file) choosePrereqMode();
               collecting.current = true;
               setMultiOpen(true);
               setBar(null);
               report("open-dialog", { chars: text.length });
             }}
           >
-            {copy.addNode}
+            {bar.file ? <><UiIcon name="pre" size={15} />{copy.addPrereq}</> : copy.addNode}
           </button>
           {bar.questionSource ? <button type="button" className="kn-sel-action"
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => {
-              if (bar.questionSource) setQuestionCapture({ source: bar.questionSource, title: bar.text, ...(bar.turnGroup ? { group: bar.turnGroup } : {}) });
+              if (bar.questionSource && (!bar.file || previewStillOpen(bar.file))) {
+                setQuestionCapture({ source: bar.questionSource, title: bar.text, ...(bar.turnGroup ? { group: bar.turnGroup } : {}) });
+              }
               setBar(null);
-            }}>{tr("questionCapture")}</button> : null}
+            }}>{bar.file && <UiIcon name="questions" size={15} />}{tr("questionCapture")}</button> : null}
         </div>,
         bar.host ?? document.body,
       )}
@@ -2074,6 +2183,18 @@ export function ChatSelectionBar(props: ChatSelectionBarProps): ReactNode {
                         background: "transparent",
                         color: "inherit",
                         font: "inherit",
+                      }}
+                      onCompositionStart={() => {
+                        searchComposing.current = true;
+                        lastQuery.current = "";
+                        searchRequest.current?.abort();
+                        setSearching(false);
+                        setResults([]);
+                      }}
+                      onCompositionEnd={(event) => {
+                        searchComposing.current = false;
+                        setQuery(event.currentTarget.value);
+                        void doSearch(event.currentTarget.value);
                       }}
                       onChange={(event) => {
                         setQuery(event.target.value);

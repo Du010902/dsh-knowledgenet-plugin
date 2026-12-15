@@ -27,6 +27,7 @@ export const QUESTION_ZH = {
   questionCancel: "取消",
   questionLoading: "正在读取…",
   questionRetry: "重试",
+  questionSaveOnly: "仅保存疑问，不关联文件",
   questionMissingNote: "已打开笔记，原段落已修改或无法唯一定位。",
   questionMissingChat: "已打开对话，未找到原消息。",
   questionMissingChatExcerpt: "已定位到原消息，无法唯一匹配其中的原文。",
@@ -81,6 +82,7 @@ export const QUESTION_EN: Record<keyof typeof QUESTION_ZH, string> = {
   questionCancel: "Cancel",
   questionLoading: "Loading…",
   questionRetry: "Retry",
+  questionSaveOnly: "Save question without a file link",
   questionMissingNote: "The note is open. The original passage changed or could not be matched uniquely.",
   questionMissingChat: "The chat is open. The original message could not be found.",
   questionMissingChatExcerpt: "The original message is open. The passage could not be matched uniquely.",
@@ -145,9 +147,11 @@ export async function postQuestion<T extends NodeQuestionList | QuestionContext>
     body: JSON.stringify({ ...target, ...request }), ...(signal ? { signal } : {}),
   });
   const body = await response.json() as {
-    ok?: boolean; questions?: unknown; groups?: unknown; error?: { message?: string };
+    ok?: boolean; questions?: unknown; groups?: unknown; error?: { message?: string; code?: string };
   };
-  if (("ok" in response && response.ok === false) || body.ok !== true) throw new Error(body.error?.message ?? "Unable to load learning questions");
+  if (("ok" in response && response.ok === false) || body.ok !== true) {
+    throw new Error(body.error?.message ?? "Unable to load learning questions", { cause: body.error?.code });
+  }
   if (request.nodeId === undefined) return body as T;
   return {
     questions: Array.isArray(body.questions) ? body.questions : [],

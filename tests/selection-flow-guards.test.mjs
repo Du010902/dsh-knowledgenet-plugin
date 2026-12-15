@@ -233,7 +233,10 @@ describe("划词添加前置：三条回归的守门", () => {
    * 现在：**白名单**（只认对话内容容器 `[data-conversation-content]` 里的选中；整页找不到容器才退回排除法）
    * ＋ **按下点在已有选区内且选区没变 ⇒ 不算新划词**（从选区外面重新划同一段仍然算 ✓）。
    */
-  it("浮条只在「对话正文」里弹出：白名单 + 残留选区不算新划词", () => {
+  it("浮条限定在对话正文与已注册的文件预览，残留选区不算新划词", () => {
+    assert.ok(code.includes("selectedFileText(selection)"));
+    assert.ok(code.includes('reason: "outside-file-body"'));
+    assert.ok(code.includes("fileSession: bar.file.owner.sessionId"));
     /* ① 白名单 */
     assert.ok(code.includes('document.querySelector("[data-conversation-content]")'), "要按宿主容器做白名单");
     assert.ok(code.includes('element.closest("[data-conversation-content]")'), "选区必须落在对话内容容器里");

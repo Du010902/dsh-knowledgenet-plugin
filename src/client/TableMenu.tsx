@@ -241,14 +241,15 @@ export function TableMenu(props: {
       ref={listRef}
       /* 不抢焦点、也不丢表格选区 ✗（命令要作用在当前选区上 ✓） */
       onPointerDown={keepSelection}
-      onKeyDown={(event: { key: string; preventDefault: () => void; stopPropagation: () => void }) => {
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.defaultPrevented) return;
         if (event.key === "Home" || event.key === "End") {
           event.preventDefault();
           event.stopPropagation();
           moveFocus(event.key === "Home" ? "first" : "last");
           return;
         }
-        if (event.key === "Escape") {
+        if (event.key === "Escape" || event.key === "Tab" || event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
           event.preventDefault();
           event.stopPropagation();
           props.onDismiss();
@@ -282,15 +283,17 @@ export function TableMenu(props: {
             ) : null}
             <button
               type="button"
-              role="menuitem"
+              role={item.alignment === undefined ? "menuitem" : "menuitemradio"}
+              tabIndex={-1}
               className={`kn-table-menu-item${item.danger === true ? " is-danger" : ""}${active ? " is-active" : ""}${item.move === true ? " is-move" : ""}`}
               title={disabled ? `${label} · ${props.t(reason as string)}` : label}
-              aria-pressed={item.alignment === undefined ? undefined : active}
+              aria-checked={item.alignment === undefined ? undefined : active}
               disabled={disabled}
               onClick={() => { props.onAction(item.id); }}
             >
               {ICONS[item.id]}
               <span className="kn-table-menu-label">{label}</span>
+              {active ? <Icon><path d="m2.5 8 3.5 3.5 7.5-7.5" /></Icon> : null}
               {item.move === true && disabled ? (
                 <span className="kn-table-menu-why">{props.t(reason as string)}</span>
               ) : null}

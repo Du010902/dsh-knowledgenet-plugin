@@ -6,7 +6,7 @@ test("starting a list inside a paragraph keeps the suffix, marks and caret; undo
   const h = await startEditorBrowser();
   t.after(() => h.close());
   const { page } = h;
-  for (const [marker, tag] of [["*", "ul"], ["1.", "ol"]]) {
+  for (const [marker, tag] of [["*", "ul"], ["1.", "ol"], ["7.", "ol"]]) {
     await h.mount("abcd **bold**");
     const paragraph = page.locator(".ProseMirror p").first();
     await paragraph.click();
@@ -22,6 +22,7 @@ test("starting a list inside a paragraph keeps the suffix, marks and caret; undo
     await item.waitFor({ timeout: 3000 });
     assert.equal(await item.innerText(), "cd bold");
     assert.equal(await item.locator("strong").innerText(), "bold");
+    if (tag === "ol") assert.equal(await page.locator(".ProseMirror ol").evaluate(el => el.start), parseInt(marker, 10));
     await page.keyboard.press("Control+z");
     assert.equal(await page.locator(".ProseMirror li").count(), 0);
     assert.equal(await page.locator(".ProseMirror p").first().textContent(), "ab" + marker + "cd bold");

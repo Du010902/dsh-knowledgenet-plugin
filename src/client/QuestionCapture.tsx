@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { NodeQuestionList, QuestionGroupSourceInput, QuestionSourceInput } from "../shared/node-questions.ts";
 import { makeTranslator } from "./card-model.ts";
 import { duplicateTitles, nodeDetail } from "./node-search.ts";
-import { fileQuestionSelection, questionNotice } from "./question-navigation.ts";
+import { questionNotice } from "./question-navigation.ts";
+import { fileName, fileQuestionSelection, previewOwner, registerPreviewAction } from "./file-selection.ts";
+import { UiIcon } from "./PanelDetails.tsx";
 import { openEditorNode } from "./open-editor.ts";
 import { libraryKeyOf } from "./view-cache.ts";
 import {
@@ -30,11 +32,13 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
   const [nodeId, setNodeId] = useState("");
   const [query, setQuery] = useState("");
   const [error, setError] = useState("");
+  const [fileRejected, setFileRejected] = useState(false);
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const requestId = useRef("");
   const submitted = useRef(false);
+  const composing = useRef(false);
   const sessionId = source.sessionId;
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => {
@@ -69,6 +73,25 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
   }, [context, query]);
   // 搜索把默认节点排除时，必须显式选择归属。清空搜索可以恢复之前的选择。
   const owner = filtered.some(node => node.id === nodeId) ? nodeId : "";
+  function save(linkSource: boolean): void {
+    if (composing.current || !context || !owner || !title.trim() || submitted.current) return;
+    submitted.current = true;
+    setBusy(true);
+    setError("");
+    requestId.current ||= crypto.randomUUID();
+    void postQuestion<NodeQuestionList>({ root: context.root, sessionId }, {
+      kind: "add-node-question", nodeId, questionId: requestId.current, title: title.trim(),
+      ...(linkSource ? { source } : {}),
+      ...(linkSource && group ? { group: { title: groupTitle.trim(), source: group.source } } : {}),
+    }).then(() => {
+      notifyQuestionsChanged(context.root, nodeId);
+      questionNotice(t("questionRecorded"));
+      onClose();
+    }).catch((failure: Error) => {
+      setError(failure.message);
+      setFileRejected(source.kind === "file" && (!linkSource || failure.cause === "bad_source"));
+    }).finally(() => { submitted.current = false; setBusy(false); });
+  }
   return createPortal(<dialog ref={dialog} className="kn-question-capture" aria-label={t("questionCapture")} onCancel={(event) => {
     event.preventDefault();
     if (!busy) onClose();
@@ -93,6 +116,7 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
       .kn-question-capture button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
       .kn-question-capture small { color: var(--dsw-alias-label-secondary); overflow-wrap: anywhere; font-size: 12px; }
       .kn-question-capture [role="alert"] { color: var(--dsw-alias-state-error-primary); }
+      .kn-question-capture [role="alert"] button { display: flex; margin-top: 7px; color: var(--dsw-alias-label-primary); }
       .kn-question-capture footer { display: flex; justify-content: flex-end; gap: 8px; padding-top: 13px; border-top: 1px solid var(--dsw-alias-border-l1); }
       .kn-question-capture button { display: inline-flex; justify-content: center; align-items: center; min-width: 0; min-height: 34px;
         text-align: center; padding: 5px 13px; border-radius: 8px; cursor: pointer; font: inherit;
@@ -108,22 +132,10 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
         @keyframes kn-record-appear { from { opacity: 0; } }
       }
     `}</style>
-    <form aria-busy={busy} onSubmit={(event) => {
+    <form aria-busy={busy} onCompositionStart={() => { composing.current = true; }}
+      onCompositionEnd={() => { composing.current = false; }} onSubmit={(event) => {
       event.preventDefault();
-      if (!context || !owner || !title.trim() || submitted.current) return;
-      submitted.current = true;
-      setBusy(true);
-      setError("");
-      requestId.current ||= crypto.randomUUID();
-      void postQuestion<NodeQuestionList>({ root: context.root, sessionId }, {
-        kind: "add-node-question", nodeId, questionId: requestId.current, title: title.trim(), source,
-        ...(group === undefined ? {} : { group: { title: groupTitle.trim(), source: group.source } }),
-      }).then(() => {
-        notifyQuestionsChanged(context.root, nodeId);
-        questionNotice(t("questionRecorded"));
-        onClose();
-      }).catch((failure: Error) => { setError(failure.message); })
-        .finally(() => { submitted.current = false; setBusy(false); });
+      save(true);
     }}>
       <strong>{t("questionCapture")}</strong>
       <small>{t(questionSourceLabel(source))}{source.kind === "file"
@@ -146,8 +158,12 @@ export function QuestionCapture({ source, title: initial, group, t: locale, onCl
           </option>)}
         </select></label>
       </> : !error ? <small>{t("questionLoading")}</small> : null}
-      {error ? <small role="alert">{error} {!context ? <button type="button"
-        onClick={() => { setError(""); setRetry((value) => value + 1); }}>{t("questionRetry")}</button> : null}</small> : null}
+      {error ? <small role="alert">{error}
+        {!context && <button type="button" onClick={() => { setError(""); setRetry(value => value + 1); }}>
+          {t("questionRetry")}</button>}
+        {fileRejected && <button type="button" disabled={busy || !owner || !title.trim()}
+          onClick={() => save(false)}>{t("questionSaveOnly")}</button>}
+      </small> : null}
       <footer>
         <button type="button" disabled={busy} onClick={onClose}>{t("questionCancel")}</button>
         <button type="submit" disabled={busy || !owner || !title.trim()}>{t("questionAdd")}</button>
@@ -166,21 +182,30 @@ export function QuestionDocumentAction({ absolutePath, sessionId, t: locale }: {
     source: { kind: "file"; sessionId: string; absolutePath: string; line?: number };
   }>();
   const t = useMemo(() => makeTranslator(locale, QUESTION_ZH), [locale]);
+  const action = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!absolutePath || !sessionId || !action.current) return;
+    return registerPreviewAction(action.current, { kind: "file", absolutePath, sessionId });
+  }, [absolutePath, sessionId]);
   if (!absolutePath || !sessionId) return null;
   return <>
-    <button type="button" data-question-document-action="" title={t("questionCapture")}
-      style={{ padding: "4px 6px", color: "inherit", background: "transparent", border: 0, font: "inherit", cursor: "pointer" }}
+    <button ref={action} type="button" data-question-document-action="" title={t("questionCapture")}
+      aria-label={t("questionCapture")}
+      style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 4, padding: "4px 6px",
+        borderRadius: 7, color: "inherit", border: 0, font: "inherit", cursor: "pointer", whiteSpace: "nowrap" }}
       onMouseDown={(event) => event.preventDefault()}
       onClick={(event) => {
+        const owner = previewOwner(event.currentTarget);
+        if (!owner) return;
         const { text, line } = fileQuestionSelection(event.currentTarget, window.getSelection());
         setCapture({
-          title: text || absolutePath.split(/[\\/]/).at(-1) || "",
-          source: { kind: "file", absolutePath, sessionId, ...(line === undefined ? {} : { line }) },
+          title: text || fileName(absolutePath),
+          source: line === undefined ? owner : { ...owner, line },
         });
-      }}>{t("questionCapture")}</button>
+      }}><UiIcon name="questions" size={15} /><span>{t("questionCapture")}</span></button>
     {capture ? <QuestionCapture source={capture.source} title={capture.title} t={locale}
       /* 一级 = 这份工作区文档 ✓（标题默认文件名，可改 ✓） */
-      group={{ title: absolutePath.split(/[\\/]/).at(-1) ?? "", source: { kind: "file", sessionId, absolutePath } }}
+      group={{ title: fileName(capture.source.absolutePath), source: { kind: "file", sessionId: capture.source.sessionId, absolutePath: capture.source.absolutePath } }}
       onClose={() => setCapture(undefined)} /> : null}
   </>;
 }

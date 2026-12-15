@@ -262,20 +262,3 @@ export function openFileQuestion(source: FileQuestionSource): void {
   const address = `dsh-resource://file/session/${encodeURIComponent(source.sessionId)}/${path}`;
   sidebar.openResource(address, source.line === undefined ? undefined : { params: { line: source.line } });
 }
-
-export function fileQuestionSelection(button: HTMLElement, selection: Selection | null): { text: string; line?: number } {
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return { text: "" };
-  const range = selection.getRangeAt(0);
-  const start = elementOf(range.startContainer);
-  const end = elementOf(range.endContainer);
-  const preview = button.closest("[data-textpreview-url]");
-  if (!preview || !start || !end || !preview.contains(start) || !preview.contains(end)) return { text: "" };
-  const text = selection.toString();
-  const line = Number(start.closest("[data-textpreview-line]")?.getAttribute("data-textpreview-line"));
-  if (Number.isSafeInteger(line) && line > 0) return { text, line };
-  const codeLine = start.closest("pre .line");
-  const pre = codeLine?.closest("pre");
-  return codeLine && pre?.closest("[data-code-preview]")
-    ? { text, line: Array.from(pre.querySelectorAll(".line")).indexOf(codeLine) + 1 }
-    : { text };
-}

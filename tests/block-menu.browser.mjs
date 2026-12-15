@@ -41,7 +41,9 @@ const {chromium}=await import(pathToFileURL(playwrightPath).href);
 /** 宿主 Menu 的替身：portal 到 body；定位按宿主行为**夹进视口**；Esc / 点菜单外 ⇒ onClose；条目 id 即 Crepe key */
 const entry=`import React from 'react';import * as ReactDOM from 'react-dom';import * as JSX from 'react/jsx-runtime';import {createRoot} from 'react-dom/client';
 function HostMenu(props){
-  const anchor=(props.getAnchorRect?.()??{left:0,top:0});
+  const rect=props.getAnchorRect?.();
+  const anchor={left:props.anchorPoint?.x,top:props.anchorPoint?.y};
+  if(props.open && (!props.contextual || rect?.left!==anchor.left || rect?.top!==anchor.top)) throw Error("新旧宿主菜单锚点不一致");
   const boxRef=React.useRef(null);
   const [pos,setPos]=React.useState({left:anchor.left??0,top:anchor.top??0});
   React.useLayoutEffect(()=>{
@@ -225,7 +227,40 @@ try{
   if(await menu.count())throw Error('已有文字选区时右键仍弹出块菜单');
   const selectionText=(await flush()).trim();
   if(selectionText!=='选中这段文字')throw Error('已有文字选区时右键改动了正文：'+JSON.stringify(selectionText));
-  step='j';/* j. 无 pageerror */
+  step='j';/* 键盘菜单从可见光标处插入，输入法候选阶段不接管 */
+  await mount('> - 前文后文');
+  const mixed=page.locator('.ProseMirror p').first();
+  await mixed.click();
+  await mixed.evaluate(p => getSelection().collapse(p.firstChild, 2));
+  await mixed.dispatchEvent('keydown',{key:'F10',shiftKey:true,isComposing:true});
+  await mixed.dispatchEvent('keydown',{key:'ContextMenu',keyCode:229});
+  if (await menu.count()) throw Error('组合输入时不能打开菜单');
+  await page.keyboard.press('Shift+F10');
+  await menu.locator('[data-menu-id=math]').click();
+  await page.locator('.cm-content:focus').waitFor({timeout:3000});
+  await page.keyboard.type('A');
+  const insertedFormula=await flush();
+  if(!insertedFormula.includes('> * 前文\n>   $$\n>   A\n>   $$\n>   后文'))throw Error('段中插入公式后，首字必须进入公式而不是后文：'+insertedFormula);
+  step='k';
+  await mount('正文');
+  await rightClick(page.locator('.ProseMirror p').first());
+  await menu.locator('[data-menu-id=divider]').click();
+  await page.keyboard.type('x');
+  if(!(await flush()).includes('正文\n\n***\n\nx'))throw Error('输入正文覆盖了刚刚插入的分隔线');
+  await page.keyboard.press('Control+z');
+  if(!(await flush()).includes('***'))throw Error('应该先撤销输入再撤销插入');
+  await page.keyboard.press('Control+z');
+  if((await flush()).trim()!=='正文')throw Error('撤销插入应当完整还原正文');
+  step='l';
+  await mount('正文');
+  await rightClick(page.locator('.ProseMirror p').first());
+  await menu.locator('[data-menu-id=image]').click();
+  const address=page.locator('.milkdown-image-block .link-input-area:focus');
+  await address.waitFor({timeout:3000});
+  await page.keyboard.type('diagram.png');
+  if(await address.inputValue()!=='diagram.png')throw Error('新图片应该直接编辑地址');
+  if((await flush()).includes('diagram.png'))throw Error('未确认的图片地址不能替换原文');
+  step='m';/* 无 pageerror */
   if(errors.length)throw Error(errors.join('\n'));
   console.log('浏览器通过：段落右键弹中文块菜单并插入代码块；公式块首次输入不收编辑区；Esc 不改正文；输入 / 不再弹菜单；空白处右键插到末尾；表格/代码块右键不弹块菜单；块级手柄 DOM 已移除且悬停无副作用；有选区右键不弹块菜单；无运行时异常。');
 }catch(error){

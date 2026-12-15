@@ -627,6 +627,11 @@
   color: var(--accent-text);
   background: var(--accent-faint);
 }
+.kn-root .kn-editor-rich .milkdown .language-picker .language-list-item[data-kn-active] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
+}
 
 /* ------------------- ⑨ 代码块 / 公式块：统一容器外观与工具条 ------------------- */
 
@@ -1149,54 +1154,161 @@
 
 /* 图片适应笔记宽度，保持原始比例；图注与正文保持轻量层次。 */
 .kn-root .kn-editor-rich .milkdown img { max-width: 100%; height: auto; object-fit: contain; }
-.kn-root .kn-editor-rich .milkdown .milkdown-image-block { margin: 1em 0; }
-.kn-root .kn-editor-rich .milkdown .milkdown-image-block img {
-  border-radius: 8px;
-  outline: 1px solid color-mix(in srgb, var(--text) 9%, transparent);
-  outline-offset: -1px;
-  transition: outline-color 140ms ease, box-shadow 140ms ease;
-}
-.kn-root .kn-editor-rich .milkdown .milkdown-image-block img:hover {
-  outline-color: color-mix(in srgb, var(--accent) 45%, transparent);
-  box-shadow: var(--shadow-soft);
-}
-/*
- * **点一下看原图** ✓（用户实测：插入的图片"会变得很糊"✗）。
- * 正文栏最宽 860px ⇒ 3200px 的示意图只剩 ~24% ⇒ 小字没有足够的像素 ✓；
- * 点开后交给**宿主共享的 `ImageLightbox`** ✓（按窗口铺开；它自己会避开 Windows 标题栏 ✓，
- * 见 `packages/client/ui-primitives/src/ImageLightbox.tsx` ✓）。
- * 提示只有两处 ✓：这个光标形状 ✓ + 图片上的 `title`（「点击查看大图」✓，见 `applyImageSources` ✓）——
- * **不往 node view 里塞外来按钮** ✗（见本文件上方表入口那条口径 ✓）。
- */
-.kn-root .kn-editor-rich .milkdown .milkdown-image-block img { cursor: zoom-in; }
-.kn-root .kn-editor-rich .milkdown .milkdown-image-block .caption-input {
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block {
+  margin: 1em 0;
   max-width: 100%;
-  padding: 3px 6px;
-  border-radius: 6px;
-  color: var(--dsw-alias-label-secondary);
-  font-size: .875em;
-  text-align: center;
-  line-height: 1.5;
-  transition: background-color 140ms ease;
+  container-type: inline-size;
 }
-.kn-root .kn-editor-rich .milkdown .milkdown-image-block .caption-input:focus {
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-wrapper {
+  max-width: 100%;
+  min-width: 0;
+  border-radius: 9px;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block img {
+  min-width: 0;
+  min-height: 0;
+  border-radius: inherit;
+  outline: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+  outline-offset: -1px;
+  object-fit: contain;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block img { cursor: zoom-in; }
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-wrapper img:hover {
+  outline-color: color-mix(in srgb, var(--accent) 54%, transparent);
+  box-shadow: 0 3px 12px rgb(0 0 0 / 8%);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block.selected > :is(.image-wrapper, .image-edit)::before {
+  border-radius: inherit;
+  pointer-events: none;
   background: var(--accent-faint);
-  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-wrapper .operation {
+  right: 6px; top: 6px;
+  z-index: 1; transition: opacity 140ms ease;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block:focus-within .operation { opacity: 1; }
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .operation > .operation-item {
+  display: grid; place-items: center;
+  box-sizing: border-box; width: 28px; height: 28px; padding: 0;
+  color: var(--secondary); background: var(--surface); opacity: .96;
+  border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 6px rgb(0 0 0 / 10%);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .operation-item :is(.milkdown-icon, svg) {
+  display: block; width: 16px; height: 16px;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .operation-item:is(:hover, [aria-expanded="true"]) {
+  color: var(--accent); border-color: color-mix(in srgb, var(--accent) 36%, var(--border));
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-wrapper .image-resize-handle {
+  width: min(40%, 72px); height: 14px; bottom: -7px;
+  display: grid; align-items: center; background: transparent; cursor: ns-resize;
+  transition: opacity 140ms ease; touch-action: none;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-resize-handle::before {
+  content: ""; height: 4px; border-radius: 4px; background: var(--secondary);
+  box-shadow: 0 0 0 1px var(--surface);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-resize-handle:hover::before { background: var(--accent); }
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .caption-input {
+  box-sizing: border-box; max-width: 100%; margin: 7px auto 0;
+  padding: 4px 7px; border: 1px solid transparent; border-radius: 7px;
+  color: var(--secondary); font-size: .875em; text-align: center;
+  line-height: 1.5; caret-color: var(--accent);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .caption-input:hover { background: var(--kn-subtle); }
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .caption-input:focus {
+  background: var(--accent-faint); color: var(--text);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
 }
 .kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit {
-  height: 46px;
-  padding: 8px 12px;
-  gap: 8px;
-  border: 1px dashed var(--border);
-  border-radius: 8px;
-  background: var(--accent-faint);
-}
-.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit .link-importer {
-  min-width: 0;
-  overflow: hidden;
+  position: relative; box-sizing: border-box; min-height: 48px; height: auto;
+  padding: 7px 9px; gap: 7px; flex-wrap: wrap; line-height: 1.5;
+  border: 1px dashed var(--border); border-radius: 10px;
+  background: var(--kn-subtle); font-size: 13px;
 }
 .kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit:focus-within {
-  border-color: var(--accent);
+  border-style: solid; border-color: var(--accent);
+  background: var(--surface); box-shadow: var(--kn-focus);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit .image-icon svg {
+  width: 19px; height: 19px; fill: var(--secondary);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit .link-importer {
+  min-width: 0; flex: 1 1 0; overflow: hidden;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit .link-input-area {
+  height: 32px; box-sizing: border-box; color: var(--text); font: inherit; caret-color: var(--accent);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit .placeholder {
+  gap: 7px; min-width: 0; max-width: 100%; white-space: nowrap;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit .placeholder .text {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  margin: 0; color: var(--secondary); font-size: 12px;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit .placeholder .uploader,
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit .confirm {
+  flex: none; box-sizing: border-box; max-width: 65%; overflow: hidden;
+  height: 30px; padding: 0 9px; border-radius: 7px;
+  background: var(--accent-soft); color: var(--accent); font-size: 12.5px;
+  line-height: 30px; font-weight: 500; white-space: nowrap;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit :is(.uploader, .confirm) .milkdown-icon {
+  display: block; overflow: hidden; text-overflow: ellipsis;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit :is(.uploader, .confirm):hover {
+  color: var(--accent); background: color-mix(in srgb, var(--accent) 17%, transparent);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block [role="button"]:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: -2px;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block [aria-disabled="true"] { opacity: .5; cursor: default; }
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit .image-preview {
+  width: 32px; height: 32px; flex: none; border-radius: 6px; overflow: hidden;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit .image-preview img {
+  display: block; width: 100%; height: 100%; object-fit: contain; cursor: default;
+}
+@container (max-width: 260px) {
+  .kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit :is(.image-icon, .image-preview) { display: none; }
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit[aria-busy="true"] > * { visibility: hidden; }
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit[aria-busy="true"]::after {
+  content: attr(data-kn-upload); position: absolute; inset: 0; display: grid;
+  place-items: center; color: var(--secondary); cursor: progress;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-edit[data-kn-upload-error]::after {
+  content: attr(data-kn-upload-error); flex: 1 0 100%; color: var(--dsw-alias-state-error-primary);
+  overflow-wrap: anywhere; font-size: 12px;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-wrapper:is([data-kn-image="loading"], [data-kn-image="error"]) {
+  box-sizing: border-box; width: 100%; min-height: 76px; padding: 12px;
+  border: 1px dashed var(--border); background: var(--kn-subtle);
+  cursor: progress; color: var(--secondary);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-wrapper[data-kn-image="error"] {
+  cursor: pointer; color: var(--accent);
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-wrapper[data-kn-image="error"]:hover { background: var(--accent-faint); }
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-wrapper:is([data-kn-image="loading"], [data-kn-image="error"])::after {
+  content: attr(data-kn-message); pointer-events: none; font-size: 13px; line-height: 1.6; text-align: center;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-wrapper:is([data-kn-image="loading"], [data-kn-image="error"]) img {
+  position: absolute; inset: 0; width: 100% !important; height: 100% !important; opacity: 0; cursor: inherit;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-wrapper[data-kn-image="error"]:focus-within {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.kn-root .kn-editor-rich .milkdown .milkdown-image-block .image-wrapper:is([data-kn-image="loading"], [data-kn-image="error"]) > :is(.operation, .image-resize-handle),
+.kn-root .kn-editor-rich .milkdown .ProseMirror[contenteditable="false"] .milkdown-image-block :is(.operation, .image-resize-handle) { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .kn-root .kn-editor-rich .milkdown .milkdown-image-block :is(img, .operation-item, .caption-input, .image-edit, .confirm, .uploader) {
+    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease, outline-color 140ms ease;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kn-root .kn-editor-rich .milkdown .milkdown-image-block :is(.operation, .image-resize-handle, .uploader) { transition: none; }
 }
 
 /* 浮层靠近边缘时也留出间隙，外层参与定位，内层绘制面板。 */
@@ -1433,6 +1545,25 @@
 .kn-root .kn-editor-rich .milkdown blockquote > :first-child { margin-top: 0; }
 .kn-root .kn-editor-rich .milkdown blockquote > :last-child { margin-bottom: 0; }
 
+/* Nested quotes retain one inset for each level, without repeated full-width
+   padding or ever darker fills. Leave room for lists in narrow sidebars. */
+.kn-root .kn-editor-rich .milkdown blockquote blockquote {
+  margin-block: 8px;
+  border-left-color: color-mix(in srgb, var(--accent) 35%, var(--line));
+  background: transparent;
+  padding: 2px 0 2px 12px;
+}
+.kn-root .kn-editor-rich .milkdown blockquote > :is(ul, ol) {
+  margin-block: 8px;
+}
+.kn-root .kn-editor-rich .milkdown blockquote > :is(ul, ol):last-child { margin-bottom: 0; }
+.kn-root .kn-editor-rich .milkdown blockquote > :is(ul, ol):first-child { margin-top: 0; }
+@container (max-width: 420px) {
+  .kn-root .kn-editor-rich .milkdown :is(blockquote, .content-dom) blockquote {
+    padding-inline: 9px 2px;
+  }
+}
+
 /*
  * **Crepe 自带的第二条竖线要删掉** ✗（用户截图："左边细长、右边粗短，两条竖线" ✓）。
  *
@@ -1619,6 +1750,30 @@
 .kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li .label-wrapper svg { color: var(--dsw-alias-label-secondary); fill: var(--dsw-alias-label-secondary); }
 .kn-root .kn-editor-rich .milkdown .milkdown-list-item-block li p,
 .kn-root .kn-editor-rich .milkdown .milkdown-list-item-block .content-dom > p { margin: 0; }
+
+/* In list items a leading heading/quote has an extra empty paragraph required
+   by the schema. Keep it navigable and show it when the caret enters it. */
+.kn-root .kn-editor-rich .milkdown .content-dom > p:first-child:has(> br.ProseMirror-trailingBreak:only-child):has(+ :is(h1, h2, h3, h4, h5, h6, blockquote)) {
+  height: 0;
+  min-height: 0;
+  line-height: 0;
+}
+.kn-root .kn-editor-rich .milkdown .ProseMirror-focused .content-dom > p.kn-editing-list-lead:first-child:has(> br.ProseMirror-trailingBreak:only-child) {
+  height: auto;
+  line-height: var(--dsw-font-markdown-base-line-height, 24px);
+}
+.kn-root .kn-editor-rich .milkdown .content-dom > :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 10px 6px;
+  line-height: var(--dsw-font-markdown-base-line-height, 24px);
+}
+.kn-root .kn-editor-rich .milkdown .content-dom > p:first-child:has(> br.ProseMirror-trailingBreak:only-child) + :is(h1, h2, h3, h4, h5, h6, blockquote) {
+  margin-top: 0;
+}
+.kn-root .kn-editor-rich .milkdown .content-dom > :is(h1, h2, h3, h4, h5, h6, blockquote):last-child {
+  margin-bottom: 0;
+}
+.kn-root .kn-editor-rich .milkdown .content-dom > p + p:not(:first-child) { margin-top: 6px; }
+.kn-root .kn-editor-rich .milkdown .content-dom > hr { margin-block: 16px; }
 
 /*
  * **列表序号 / 圆点与正文第一行的垂直对齐** ✓（用户第二十一轮："前面的符号和后面的文字高度似乎不一致" ✗）。

@@ -39,9 +39,9 @@ import {
   setAlignCommand,
 } from "@milkdown/kit/preset/gfm";
 import { deleteColumn, deleteRow, deleteTable, goToNextCell } from "@milkdown/kit/prose/tables";
-import type { EditorView as ProseMirrorView } from "@milkdown/kit/prose/view";
+import { Decoration, DecorationSet, type EditorView as ProseMirrorView } from "@milkdown/kit/prose/view";
 import { Fragment, type Node as ProseMirrorNode } from "@milkdown/kit/prose/model";
-import { NodeSelection, TextSelection } from "@milkdown/kit/prose/state";
+import { NodeSelection, TextSelection, type Transaction } from "@milkdown/kit/prose/state";
 import { closeHistory } from "@milkdown/kit/prose/history";
 import { undoInputRule } from "@milkdown/kit/prose/inputrules";
 import { setBlockType, splitBlock } from "@milkdown/kit/prose/commands";
@@ -53,9 +53,10 @@ import { tags } from "@lezer/highlight";
 
 import { makeTranslator } from "./card-model.ts";
 import { pluginLocaleText } from "./plugin-locale.ts";
-import { structureKeyTransaction } from "./note-structure.ts";
+import { structureKeyTransaction, structureTabTransaction } from "./note-structure.ts";
 import { tableMinWidth } from "./table-menu.ts";
 import { MAX_IMAGE_BYTES, contentTypeForImage, imageDisplayUrl, isLibraryRelativeImageSrc, withExplicitImageTitles } from "../shared/note-images.ts";
+import { createNoteImageControls, setImageEditing } from "./note-image-controls.ts";
 import { GRAPH_API_ROUTE } from "../shared/routes.ts";
 import { inFirstTableRow, tableRowTypes } from "./table-header-row.ts";
 import {
@@ -157,6 +158,14 @@ const IMAGE_VIEWER_LITERAL: Record<string, string> = {
   imageViewerTitle: "查看大图",
   imageViewerClose: "关闭",
   imageViewerOpenHint: "点击查看大图",
+  imageLoading: "正在加载图片…",
+  imageLoadRetry: "图片加载失败，点击重试",
+  imageInserting: "正在插入图片…",
+  imageInsertFailed: "插入失败，请重新选择图片",
+  imageCaptionPlaceholder: "写一段图注",
+  imageUploadButton: "插入图片",
+  imageUploadPlaceholder: "或者粘贴图片链接…",
+  imageConfirm: "确定 ⏎",
 };
 
 /**
@@ -276,7 +285,12 @@ function flashActionFailure(button: HTMLElement, message: string): void {
  * @returns **库内相对路径** ✓（`image/xxx.png` ✓）—— 这一串会被写进 Markdown ✓
  *   （显示时再由 `applyImageSources` 换成同源 URL ✓ ⇒ 笔记挪到别的编辑器也读得懂 ✓）。
  */
-async function uploadNoteImage(file: File, target: Record<string, unknown> | undefined): Promise<string> {
+function uploadNoteImage(file: File, target: Record<string, unknown> | undefined, track?: ReturnType<typeof createNoteImageControls>["track"]): Promise<string> {
+  const result = saveNoteImage(file, target);
+  return track ? track(file, result) : result;
+}
+
+async function saveNoteImage(file: File, target: Record<string, unknown> | undefined): Promise<string> {
   /*
    * 出错提示走插件词典 ✓（2026-11-30 八语言）：宿主会把 message 原样提示给用户 ✓，
    * 写死中文的话日文 / 德文界面里会冒出一句中文 ✗；词典缺席时仍回落中文 ✓（行为与旧版一致 ✓）。
@@ -382,6 +396,7 @@ function ensureImageDisplay(
   cache: Map<string, string>,
   inflight: Map<string, Set<HTMLImageElement>>,
   report: ((step: string, detail?: unknown) => void) | undefined,
+  showState: ReturnType<typeof createNoteImageControls>["showState"],
 ): void {
   const key = `${raw}\u0000${String(target?.root ?? target?.sessionId ?? "")}`;
   const cached = cache.get(key);
@@ -390,6 +405,7 @@ function ensureImageDisplay(
     return;
   }
   // 同一张图可能在正文中出现多次，或者首个节点在加载期间被重建。
+  showState(image, "loading");
   holdNoteImagePlaceholder(image, report);
   const pending = inflight.get(key);
   if (pending) {
@@ -414,6 +430,10 @@ function ensureImageDisplay(
       report?.("image-src-ready", { path: raw, bytes: blob.size });
     })
     .catch((error: unknown) => {
+      if (inflight.get(key) !== waiting) return;
+      for (const node of waiting) {
+        if (node.isConnected && node.dataset.knRawSrc === raw) showState(node, "error");
+      }
       report?.("image-load-failed", { path: raw, error: String(error), url: wanted });
     })
     .finally(() => { if (inflight.get(key) === waiting) inflight.delete(key); });
@@ -431,8 +451,13 @@ function fitNoteImage(image: HTMLImageElement): void {
     if ((image.getAttribute("src") ?? "") === IMAGE_PLACEHOLDER_SRC) return;
     const height = Number.parseFloat(image.style.height);
     if (image.naturalWidth <= 0 || image.naturalHeight <= 0 || !Number.isFinite(height) || height <= 0) return;
-    const width = height * image.naturalWidth / image.naturalHeight;
-    image.style.width = width + "px";
+    const base = Number(image.dataset.origin);
+    // The image block is its own inline-size container. Keep its saved
+    // proportion when the sidebar expands again, up to the original width.
+    const ratio = height / base;
+    image.style.width = Number.isFinite(ratio) && ratio > 0
+      ? `min(${ratio * image.naturalWidth}px, ${ratio * 100}cqw)`
+      : `${height * image.naturalWidth / image.naturalHeight}px`;
     image.style.height = "auto";
   };
   fit();
@@ -450,9 +475,13 @@ function applyImageSources(
   report: ((step: string, detail?: unknown) => void) | undefined,
   /** 悬停提示 ✓（`点击查看大图` ✓；`undefined` = 不写 ✓）。见下面那段"很糊"的说明 ✓ */
   zoomHint: string | undefined,
+  showState: ReturnType<typeof createNoteImageControls>["showState"],
 ): void {
   for (const image of images) {
     fitNoteImage(image);
+    // A subsequent style mutation from the 1×1 placeholder must not
+    // turn a failed request into an automatic retry loop.
+    if (image.parentElement?.dataset.knImage === "error") continue;
     /*
      * **悬停给一句提示** ✓（用户实测：插入的图片"会变得很糊"✗）：
      * 正文栏只有 ~770px ✓，3200px 的图被压到 24% ✓ ⇒ 想看清得**点一下**（宿主原图预览 ✓）。
@@ -469,7 +498,7 @@ function applyImageSources(
       continue;
     }
     if (image.getAttribute("data-kn-raw-src") !== raw) image.setAttribute("data-kn-raw-src", raw);
-    ensureImageDisplay(image, raw, target, cache, inflight, report);
+    ensureImageDisplay(image, raw, target, cache, inflight, report, showState);
   }
 }
 function codeBlockAt(view: ProseMirrorView, host: HTMLElement): { language: string; code: string } | null {
@@ -551,12 +580,15 @@ function insertPlainTextAtSelection(view: ProseMirrorView, text: string): boolea
   return true;
 }
 
-/**
- * 选区是否位于表格单元格内（只沿祖先链走到 table 为止 ✓）。
- *
- * @param state - 当前 ProseMirror 状态。
- * @returns 在 table_cell / table_header 内为 true。
- */
+/** Keep fast structural edits independently undoable. Milkdown only updates
+ * ordered-list labels on generic transactions, so close history separately. */
+function dispatchStructure(view: ProseMirrorView, tr: Transaction): void {
+  if (!tr.docChanged) return;
+  view.dispatch(tr.scrollIntoView());
+  view.dispatch(closeHistory(view.state.tr));
+}
+
+/** 选区是否位于表格单元格内（只沿祖先链走到 table 为止）。 */
 function selectionInTableCell(state: ProseMirrorView["state"]): boolean {
   const { $from } = state.selection;
   for (let depth = $from.depth; depth > 0; depth -= 1) {
@@ -594,16 +626,16 @@ function handleEnterNewline(view: ProseMirrorView, event: KeyboardEvent, addRowA
   if (heading) {
     if (heading.content.size === 0) {
       event.preventDefault();
-      setBlockType(state.schema.nodes.paragraph!)(state, view.dispatch);
+      setBlockType(state.schema.nodes.paragraph!)(state, tr => dispatchStructure(view, tr));
       return true;
     }
     // 列表里的标题换行时只拆标题，保留同一项下的正文和子列表。
-    if (event.shiftKey || selection.$from.node(-1).type.name === "list_item") {
-      if (!splitBlock(state, view.dispatch)) return false;
+    if (selection.empty || event.shiftKey || selection.$from.node(-1).type.name === "list_item") {
+      if (!splitBlock(state, tr => dispatchStructure(view, tr))) return false;
       event.preventDefault();
       return true;
     }
-    /* 非空标题的普通 Enter 交给上游（标题末尾会起正文段落 ✓） */
+    // 跨块选区交给编辑器的原生替换逻辑。
     return false;
   }
   if (selectionInTableCell(state)) {
@@ -788,7 +820,8 @@ function listMarkerAfterHardbreak(view: ProseMirrorView, from: number, to: numbe
     if (listType === undefined) return false;
     const number = Number.parseInt(marker, 10);
     try {
-      list = listType.create(Number.isFinite(number) && number > 0 ? { start: number } : null, item);
+      const order = Number.isFinite(number) && number > 0 ? number : 1;
+      list = listType.create({ order }, itemType.create({ listType: "ordered", label: `${order}.` }, itemParagraph));
     } catch {
       list = listType.create(null, item);
     }
@@ -1147,6 +1180,43 @@ interface BlockMenuBlockState {
 
 /** 菜单关闭时的空快照 ✓（常量复用 ⇒ 不因每次渲染新建数组触发菜单重算 ✓） */
 const EMPTY_BLOCK_MENU_GROUPS: BlockMenuGroupData[] = [];
+
+/** Crepe's addBlockTypeCommand may leave a node selected at the end of a
+ * note or put the cursor in the following paragraph when splitting text.
+ * Use the prepared paragraph's position, including inside lists and quotes. */
+function focusInsertedBlock(view: ProseMirrorView, pos: number, key: string): void {
+  const { state } = view;
+  if (pos < 0 || pos >= state.doc.content.size) return;
+  const inserted = state.doc.nodeAt(pos);
+  if (!inserted) return;
+  if (key === "divider" && inserted.type.name === "hr") {
+    // A keystroke on a NodeSelection replaces the divider. Continue below it.
+    const end = pos + inserted.nodeSize;
+    const after = state.doc.resolve(end);
+    const tr = state.tr;
+    if (after.nodeAfter?.type.name !== "paragraph") {
+      const type = state.schema.nodes.paragraph;
+      if (!type || !after.parent.canReplaceWith(after.index(), after.index(), type)) return;
+      tr.insert(end, type.create());
+    }
+    view.dispatch(tr.setSelection(TextSelection.create(tr.doc, end + 1)).scrollIntoView());
+  }
+  if (key === "math" && inserted.type.name === "code_block") {
+    // NodeView.setSelection hands the caret directly to the new CodeMirror.
+    view.dispatch(state.tr.setSelection(TextSelection.create(state.doc, pos + 1)).scrollIntoView());
+  }
+  if (key === "image" && inserted.type.name === "image-block") {
+    // Wait for the image node's input to mount. Never reclaim focus after a
+    // navigation, user selection change or another control receiving focus.
+    const selection = state.selection;
+    requestAnimationFrame(() => {
+      if (view.isDestroyed || !view.editable || !view.hasFocus()
+        || !view.state.selection.eq(selection) || view.state.doc.nodeAt(pos) !== inserted) return;
+      const dom = view.nodeDOM(pos);
+      if (dom instanceof HTMLElement) dom.querySelector<HTMLInputElement>(".link-input-area")?.focus();
+    });
+  }
+}
 
 /**
  * **编辑器自己的浮动 UI / 菜单** ✓（点它们不算"点正文" ✓）。
@@ -1751,13 +1821,17 @@ export function MarkdownRichEditor(props: {
       reportRef.current?.("block-menu-missing-item", { key });
       return;
     }
+    view.dispatch(closeHistory(view.state.tr));
     const prepared = prepareContextInsertion(view, current.anchor);
     if (!prepared) {
       reportRef.current?.("block-menu-prepare-failed", { key });
       return;
     }
     try {
+      const pos = view.state.selection.$from.before();
       crepe.editor.action((ctx: Ctx) => { item.onRun?.(ctx); });
+      focusInsertedBlock(view, pos, key);
+      view.dispatch(closeHistory(view.state.tr));
       reportRef.current?.("block-menu-insert", { key });
     } catch (error) {
       reportRef.current?.("block-menu-insert-failed", { key, error: String(error) });
@@ -1948,6 +2022,11 @@ export function MarkdownRichEditor(props: {
      * 切节点重开编辑器时旧的必须整体失效 ✓（`dispose()` 见下面的清理 ✓）。
      * 建在 `new Crepe` **之前** ✓：code-mirror 特性的 `renderPreview` 要在构造配置里就位 ✓。
      */
+    const imageControls = createNoteImageControls(
+      () => readOnlyRef.current ? null : viewRef.current,
+      key => tRef.current(key),
+      IMAGE_PLACEHOLDER_SRC,
+    );
     const mermaid = createMermaidRenderer({
       root,
       labels: () => ({
@@ -2158,9 +2237,12 @@ export function MarkdownRichEditor(props: {
           blockUploadPlaceholderText: t("imageUploadPlaceholder"),
           blockCaptionPlaceholderText: t("imageCaptionPlaceholder"),
           blockConfirmButton: t("imageConfirm"),
-          blockOnUpload: (file: File) => uploadNoteImage(file, props.target as Record<string, unknown> | undefined),
+          blockOnUpload: (file: File) => uploadNoteImage(file, props.target as Record<string, unknown> | undefined, imageControls.track),
           /* 万一还有别的加载失败原因 ✓，留一条证据 ✓（`kn_status` 里看得到 ✓） */
-          onImageLoadError: (src: string) => { reportRef.current?.("image-load-error", { src }); },
+          onImageLoadError: (event: Event) => {
+            const image = event.target;
+            reportRef.current?.("image-load-error", { path: image instanceof HTMLImageElement ? image.dataset.knRawSrc : undefined });
+          },
         } as never,
       },
     });
@@ -2184,7 +2266,7 @@ export function MarkdownRichEditor(props: {
          * 都会走到这里；靠 `markdown === previous` 判断是不够的 ✗。
          */
         if (cancelled || syncingRef.current) return;
-        if (markdown === previous) return;
+        if (composingRef.current || markdown === previous) return;
         /* 异步回声：内容等于我们刚注入的那份 ⇒ 不是用户修改 ✓ */
         if (echoRef.current !== null && markdown === echoRef.current) {
           echoRef.current = null;
@@ -2203,9 +2285,18 @@ export function MarkdownRichEditor(props: {
     const onCompositionEnd = (): void => {
       composingRef.current = false;
       emitStatus();
-      /* 组合结束即视为一次用户修改：此时再把当前 Markdown 交出去 ✓ */
-      const crepeNow = crepeRef.current;
-      if (crepeNow !== null && !syncingRef.current) onChangeRef.current(crepeNow.getMarkdown());
+      // Let the editor consume the final composition event before publishing
+      // the draft. The listener above suppresses any intermediate Pinyin.
+      queueMicrotask(() => {
+        const crepeNow = crepeRef.current;
+        if (cancelled || !crepeNow || syncingRef.current || composingRef.current) return;
+        const committed = crepeNow.getMarkdown();
+        // Milkdown also publishes this document on a debounce. Reuse the
+        // existing echo guard to avoid updating the same draft twice.
+        echoRef.current = committed;
+        pendingRef.current = null;
+        onChangeRef.current(committed);
+      });
     };
     root.addEventListener("compositionstart", onCompositionStart, true);
     root.addEventListener("compositionend", onCompositionEnd, true);
@@ -2424,7 +2515,8 @@ export function MarkdownRichEditor(props: {
      */
     const onBlockMenuContext = (event: MouseEvent): void => {
       const view = viewRef.current;
-      if (view === null || !readyRef.current || failedRef.current || readOnlyRef.current) return;
+      if (view === null || !readyRef.current || failedRef.current || readOnlyRef.current
+        || composingRef.current || view.composing || event.defaultPrevented) return;
       const target = event.target instanceof Element ? event.target : null;
       if (target === null) return;
       if (target.closest("td, th")) return;
@@ -2633,9 +2725,29 @@ export function MarkdownRichEditor(props: {
       /* 图注输入框 / 操作按钮 / 拖拽手柄不算 ✗（它们也在图片块里 ✓） */
       if (target.closest("input, button, .caption-input, .operation, .image-edit, .image-resize-handle") !== null) return;
       const block = target.closest<HTMLElement>(".milkdown-image-block");
-      if (block === null || !root.contains(block)) return;
+      if (block === null || !root.contains(block) || !target.closest(".image-wrapper")) return;
       const image = (target.closest<HTMLImageElement>("img") ?? block.querySelector<HTMLImageElement>("img"));
       if (image === null) return;
+      if (image.parentElement?.dataset.knImage === "error") {
+        imageControls.showState(image, "loading");
+        const raw = image.dataset.knRawSrc;
+        if (raw) {
+          // A failed decode may have a cached blob. Discard that URL as
+          // well, so retrying a repaired file reads its new bytes.
+          const target = props.target as Record<string, unknown> | undefined;
+          const key = `${raw}\u0000${String(target?.root ?? target?.sessionId ?? "")}`;
+          const cached = imageCacheRef.current.get(key);
+          if (cached && cached === image.getAttribute("src")) {
+            imageCacheRef.current.delete(key);
+            URL.revokeObjectURL(cached);
+          }
+          refreshImages([image]);
+        } else {
+          const original = image.getAttribute("src");
+          if (original) image.setAttribute("src", original);
+        }
+        return;
+      }
       openImageViewerRef.current(image);
     };
     root.addEventListener("click", onImageClick, true);
@@ -2664,6 +2776,53 @@ export function MarkdownRichEditor(props: {
     };
     root.addEventListener("click", onClickInsideLanguagePicker);
 
+    // The upstream list puts every language into the tab order and checks
+    // document.activeElement, which is the panel host in a shadow tree.
+    // Keep focus in the filter and let Crepe's click handler apply the choice.
+    const onLanguageKey = (event: KeyboardEvent): void => {
+      const field = event.target;
+      if (!(field instanceof HTMLInputElement) || !field.matches(".language-picker .search-input")
+        || event.defaultPrevented || event.altKey || event.metaKey || event.ctrlKey) return;
+      if (event.isComposing || event.keyCode === 229 || composingRef.current) {
+        event.stopPropagation();
+        return;
+      }
+      if (!["Escape", "Tab", "Enter", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+      const picker = field.closest<HTMLElement>(".language-picker");
+      const trigger = field.closest(".milkdown-code-block")?.querySelector<HTMLButtonElement>(".language-button");
+      if (!trigger || !picker) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const rows = Array.from(picker.querySelectorAll<HTMLElement>(".language-list-item[data-language]"))
+        .filter(row => row.style.display !== "none");
+      const current = rows.findIndex(row => row.hasAttribute("data-kn-active"));
+      // Crepe pins the currently selected language above the filtered results.
+      const first = field.value ? rows.findIndex(row => row.getAttribute("aria-selected") !== "true") : 0;
+      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+        if (!rows.length) return;
+        const next = current < 0 ? (event.key === "ArrowUp" ? rows.length - 1 : Math.max(first, 0))
+          : (current + (event.key === "ArrowUp" ? -1 : 1) + rows.length) % rows.length;
+        rows[current]?.removeAttribute("data-kn-active");
+        const target = rows[next]!;
+        target.dataset.knActive = "";
+        field.setAttribute("aria-activedescendant", target.id);
+        const list = target.parentElement!;
+        const top = target.getBoundingClientRect().top - list.getBoundingClientRect().top;
+        if (top < 0) list.scrollTop += top;
+        else if (top + target.offsetHeight > list.clientHeight) list.scrollTop += top + target.offsetHeight - list.clientHeight;
+        return;
+      }
+      if (event.key === "Enter") {
+        const target = rows[current < 0 ? first : current];
+        if (!target || event.repeat) return;
+        target.click();
+      } else {
+        trigger.click();
+      }
+      trigger.focus({ preventScroll: true });
+    };
+    root.addEventListener("keydown", onLanguageKey, true);
+
     /*
      * **粘贴本插件的代码块载荷** ⇒ 直接用事务插入完整 `code_block` ✓
      * （语言、缩进、空行、尖括号一字不改 ✓，不再被 Markdown 拆散 ✓）。
@@ -2674,26 +2833,36 @@ export function MarkdownRichEditor(props: {
      *    （也不能把所有多行文本都当代码 ✗，复查要求 ✓）。
      */
     let plainPasteUntil = 0;
+    // Keep repeated outdents in the editor when the last one just reached
+    // the document root. A fresh Shift+Tab still allows keyboard navigation.
+    let continuingEdit = false;
+    const stopEditSequence = () => { continuingEdit = false; };
+    root.addEventListener("pointerdown", stopEditSequence, true);
+    root.addEventListener("focusout", stopEditSequence, true);
     const onEditorShortcut = (event: KeyboardEvent): void => {
-      plainPasteUntil = !event.isComposing && (event.ctrlKey || event.metaKey)
+      const view = viewRef.current;
+      const composing = event.isComposing || event.keyCode === 229 || composingRef.current || view?.composing;
+      const continuing = continuingEdit;
+      if (event.key !== "Shift") {
+        continuingEdit = !composing && !event.ctrlKey && !event.metaKey && !event.altKey
+          && ["Enter", "Backspace", "Tab"].includes(event.key);
+      }
+      plainPasteUntil = !composing && (event.ctrlKey || event.metaKey)
         && event.shiftKey && !event.altKey && event.key.toLowerCase() === "v"
         ? Date.now() + 1000 : 0;
-      const view = viewRef.current;
+      if (!view || !(event.target instanceof Element) || !view.dom.contains(event.target)
+        || event.target.closest("input, textarea, select, .cm-editor, [contenteditable='false']")) return;
       // Some IMEs flag the key before compositionstart reaches ProseMirror.
       // Keep its keymaps out of the way without cancelling the IME's default.
-      if ((event.key === "Enter" || event.key === "Backspace") && (event.isComposing || event.keyCode === 229)
-        && event.target instanceof Element && view?.dom.contains(event.target)
-        && event.target.closest("input, textarea, select, .cm-editor, [contenteditable='false']") === null) {
+      if (composing) {
         event.stopPropagation();
         return;
       }
+      if (!view.editable || readOnlyRef.current || event.defaultPrevented || event.key !== "Tab"
+        || event.ctrlKey || event.metaKey || event.altKey) return;
+      syncTextSelection(view);
       // Handle table navigation before the generic indentation plugin.
-      if (view !== null && view.editable && !readOnlyRef.current && !event.defaultPrevented
-        && !event.isComposing && event.keyCode !== 229 && event.key === "Tab"
-        && !event.ctrlKey && !event.metaKey && !event.altKey
-        && event.target instanceof Element && view.dom.contains(event.target)
-        && event.target.closest("input, textarea, select, .cm-editor, [contenteditable='false']") === null
-        && readTableContext(view.state).inTable) {
+      if (readTableContext(view.state).inTable) {
         let handled = goToNextCell(event.shiftKey ? -1 : 1)(view.state, view.dispatch);
         if (!handled && !event.shiftKey) {
           // The installed prosemirror-tables stops at the last cell. Use the
@@ -2703,6 +2872,14 @@ export function MarkdownRichEditor(props: {
         }
         if (handled) event.preventDefault();
         event.stopImmediatePropagation();
+        return;
+      }
+      const transaction = structureTabTransaction(view.state, event.shiftKey);
+      if (transaction || (continuing && event.shiftKey && view.state.selection.$from.depth === 1
+        && view.state.selection.$from.parent.type.name === "paragraph")) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (transaction) dispatchStructure(view, transaction);
       }
     };
     root.addEventListener("keydown", onEditorShortcut, true);
@@ -2807,7 +2984,23 @@ export function MarkdownRichEditor(props: {
         || event.altKey || event.ctrlKey || event.metaKey || readOnlyRef.current) return;
       const view = viewRef.current;
       const body = root.closest<HTMLElement>(".kn-editor-body");
-      if (!body || !view?.editable || !view.hasFocus() || !readTableContext(view.state).inTable) return;
+      if (!view?.editable || !view.hasFocus() || view.composing || composingRef.current
+        || !readyRef.current || failedRef.current) return;
+      syncTextSelection(view);
+      if (!readTableContext(view.state).inTable) {
+        const selection = view.state.selection;
+        if (!(selection instanceof TextSelection) || !selection.empty
+          || !["paragraph", "heading"].includes(selection.$from.parent.type.name)) return;
+        const groups = readBlockMenuGroups(blockMenuBuilderRef.current);
+        if (!groups.length) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const caret = view.coordsAtPos(selection.head);
+        setBlockMenu({ x: caret.left, y: caret.bottom, anchor: selection.head, groups });
+        reportRef.current?.("block-menu-open", { via: "keyboard", anchor: selection.head });
+        return;
+      }
+      if (!body) return;
       const block = selectionTableBlock(view);
       if (!block) return;
       event.preventDefault();
@@ -2824,7 +3017,8 @@ export function MarkdownRichEditor(props: {
       const view = viewRef.current;
       const body = root.closest<HTMLElement>(".kn-editor-body");
       const block = cell?.closest<HTMLElement>(".milkdown-table-block");
-      if (!cell || !block || !body || !view || readOnlyRef.current) return;
+      if (!cell || !block || !body || !view?.editable || readOnlyRef.current
+        || composingRef.current || view.composing || event.defaultPrevented) return;
       event.preventDefault(); event.stopPropagation();
       const hit = view.posAtCoords({ left: mouse.clientX, top: mouse.clientY });
       const pos = hit?.pos ?? view.posAtDOM(cell, 0);
@@ -2907,10 +3101,29 @@ export function MarkdownRichEditor(props: {
     const LANGUAGE_LABELS_TO_HIDE = new Set(["latex", "la tex", "tex"]);
     const hideLatexLanguageItem = (): void => {
       if (root.querySelector(".language-picker") === null) return;
-      for (const item of root.querySelectorAll<HTMLElement>(".language-list-item")) {
-        if (item.style.display === "none") continue;
-        const label = item.textContent?.trim().toLowerCase() ?? "";
-        if (LANGUAGE_LABELS_TO_HIDE.has(label)) item.style.display = "none";
+      for (const field of root.querySelectorAll<HTMLInputElement>(".language-picker .search-input")) {
+        const list = field.closest(".language-picker")?.querySelector<HTMLElement>(".language-list");
+        if (!list) continue;
+        list.id = field.id + "-options";
+        field.setAttribute("role", "combobox");
+        field.setAttribute("aria-label", field.placeholder);
+        field.setAttribute("aria-expanded", "true");
+        field.setAttribute("aria-controls", list.id);
+        if (list.dataset.knFilter !== field.value) {
+          list.dataset.knFilter = field.value;
+          field.removeAttribute("aria-activedescendant");
+          list.querySelector("[data-kn-active]")?.removeAttribute("data-kn-active");
+          list.scrollTop = 0;
+        }
+        let index = 0;
+        for (const item of list.querySelectorAll<HTMLElement>(".language-list-item")) {
+          if (!item.dataset.language) continue;
+          item.id = list.id + "-" + index++;
+          item.tabIndex = -1;
+          item.setAttribute("role", "option");
+          if (LANGUAGE_LABELS_TO_HIDE.has(item.dataset.language.toLowerCase())) item.style.display = "none";
+          else item.style.removeProperty("display");
+        }
       }
     };
     const languageObserver = typeof MutationObserver === "function"
@@ -2936,11 +3149,13 @@ export function MarkdownRichEditor(props: {
         imageInflightRef.current,
         (step, detail) => { reportRef.current?.(step, detail); },
         tRef.current("imageViewerOpenHint"),
+        imageControls.showState,
       );
     };
     const imageObserver = typeof MutationObserver === "function"
       ? new MutationObserver((records) => {
         const touched = new Set<HTMLImageElement>();
+        const blocks = new Set<HTMLElement>();
         let tableChanged = false;
         for (const record of records) {
           if (record.type === "attributes") {
@@ -2949,9 +3164,13 @@ export function MarkdownRichEditor(props: {
           }
           // 列的增删可能只替换 tr 中的单元格，不会重建整个表格。
           if (/^(TABLE|THEAD|TBODY|TR)$/.test((record.target as Element).tagName)) tableChanged = true;
+          const owner = (record.target as Element).closest<HTMLElement>(".milkdown-image-block");
+          if (owner) blocks.add(owner);
           for (const node of record.addedNodes) {
             if (node.nodeType !== 1) continue;
             const element = node as Element;
+            if (element instanceof HTMLElement && element.matches(".milkdown-image-block")) blocks.add(element);
+            else element.querySelectorAll<HTMLElement>(".milkdown-image-block").forEach(block => blocks.add(block));
             if (!tableChanged && (element.tagName === "TABLE" || element.querySelector("table"))) tableChanged = true;
             if (!hasImage(node)) continue;
             if (element.tagName === "IMG") touched.add(element as HTMLImageElement);
@@ -2959,6 +3178,7 @@ export function MarkdownRichEditor(props: {
           }
         }
         if (tableChanged) remeasureTables();
+        for (const block of blocks) if (root.contains(block)) imageControls.enhance(block, readOnlyRef.current);
         if (touched.size > 0) refreshImages([...touched].filter(image => root.contains(image)));
       })
       : null;
@@ -3081,6 +3301,7 @@ export function MarkdownRichEditor(props: {
          * `setProps` 只覆盖这一项 ✓（其它 props、含 Crepe 的 `handleDOMEvents` / `nodeViews` 原样保留 ✗）；
          * 上游本来也有 `handleClick` 的话先让它跑，它处理了就不抢 ✓（当前 Crepe 没有这一项，属防御 ✓）。
          */
+        const previousDecorations = view.props.decorations;
         const previousClick = view.props.handleClick;
         const previousKeyDown = view.props.handleKeyDown as unknown as
           | ((this: unknown, v: ProseMirrorView, event: KeyboardEvent) => boolean | void)
@@ -3093,6 +3314,18 @@ export function MarkdownRichEditor(props: {
             /* 正文下方那块空白：落到末尾的空段落 ✓（右键在那里也能插块 ✓） */
             if (placeTrailingCaret(targetView, clickEvent)) return true;
             return placeTableCaret(targetView, clickEvent);
+          },
+          decorations(state) {
+            const existing = previousDecorations?.call(view.props, state);
+            // A list_item must start with a paragraph even when its first
+            // visible block is a heading. Keep the empty line editable at
+            // the current caret, without adding a blank row to every item.
+            const { $from, empty } = state.selection;
+            if (!empty || $from.depth < 2 || $from.parent.type.name !== "paragraph" || $from.parent.content.size
+              || $from.index(-1) !== 0 || $from.node(-1).type.name !== "list_item"
+              || $from.node(-1).childCount < 2 || (existing && !(existing instanceof DecorationSet))) return existing;
+            const active = Decoration.node($from.before(), $from.after(), { class: "kn-editing-list-lead" });
+            return (existing ?? DecorationSet.empty).add(state.doc, [active]);
           },
           /*
            * **引用块边缘：Backspace / Delete 退出引用** ✓
@@ -3121,10 +3354,7 @@ export function MarkdownRichEditor(props: {
               if (transaction) {
                 event.preventDefault();
                 if (plainBackspace && undoInputRule(targetView.state, targetView.dispatch)) return true;
-                // Keep rapid edits independently undoable. The list transaction
-                // must stay generic for Milkdown's ordered-label synchronizer.
-                targetView.dispatch(transaction);
-                targetView.dispatch(closeHistory(targetView.state.tr));
+                dispatchStructure(targetView, transaction);
                 return true;
               }
             }
@@ -3177,7 +3407,7 @@ export function MarkdownRichEditor(props: {
             const transaction = unwrapBlockquoteTransaction(targetView.state, event.key === "Backspace" ? "back" : "forward");
             if (transaction === null) return false;
             event.preventDefault();
-            targetView.dispatch(transaction.scrollIntoView());
+            dispatchStructure(targetView, transaction);
             return true;
           },
         });
@@ -3308,8 +3538,11 @@ export function MarkdownRichEditor(props: {
       /* 丢掉还在飞的 Mermaid 渲染 ✓（别对已销毁的组件回填预览 ✗） */
       mermaid.dispose();
       root.removeEventListener("click", onClickInsideLanguagePicker);
+      root.removeEventListener("keydown", onLanguageKey, true);
       root.removeEventListener("paste", onPastePayload, true);
       root.removeEventListener("keydown", onEditorShortcut, true);
+      root.removeEventListener("pointerdown", stopEditSequence, true);
+      root.removeEventListener("focusout", stopEditSequence, true);
       root.removeEventListener("contextmenu", onTableContext, true);
       root.removeEventListener("keydown", onTableMenuKey, true);
       root.closest(".kn-editor-body")?.removeEventListener("scroll", clearTextSelection, true);
@@ -3343,6 +3576,7 @@ export function MarkdownRichEditor(props: {
   /* 只读开关：保存期间**整块**不可编辑 ✓（不是只禁用工具栏 ✗）⇒ 菜单收起、入口保留但禁用 ✓ */
   useEffect(() => {
     const view = viewRef.current;
+    view?.dom.querySelectorAll<HTMLElement>(".milkdown-image-block").forEach(block => setImageEditing(block, props.readOnly));
     if (props.readOnly) {
       /* 先记焦点再切只读 ✓（切完浏览器就把焦点移走了 ✗） */
       hadFocusBeforeReadOnlyRef.current = view !== null && view.hasFocus();

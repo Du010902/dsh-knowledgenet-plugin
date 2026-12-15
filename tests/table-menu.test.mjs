@@ -776,7 +776,8 @@ describe("交互契约：一个入口、点开才展开、Esc 回正文", () => 
       "入口与菜单都不抢焦点 ✓（表格选区不能被清掉 ✓）",
     );
     assert.ok(menuSource.includes('role="menu"'), "菜单语义 ✓");
-    assert.ok(menuSource.includes('role="menuitem"'), "菜单项语义 ✓");
+    assert.ok(menuSource.includes('role={item.alignment === undefined ? "menuitem" : "menuitemradio"}'), "列对齐项为单选菜单，其余为普通菜单项");
+    assert.ok(menuSource.includes("aria-checked={item.alignment === undefined ? undefined : active}"));
     assert.ok(menuSource.includes('aria-expanded={props.open}'), "入口要报展开状态 ✓");
     assert.ok(menuSource.includes('aria-haspopup="menu"'), "入口要声明弹出菜单 ✓");
   });
