@@ -86,3 +86,34 @@ test("标题、引用、任务与列表交错时，连续结构键保留文字�
     }
   });
 });
+
+test("删除末尾空列表项后，光标回到前项最后一个可见文字块末尾", () => {
+  const listItem = (...blocks) => schema.node("list_item", null, blocks);
+  const ordered = (...items) => schema.node("ordered_list", null, items);
+  const previous = [
+    listItem(paragraph("首段"), paragraph("末段")),
+    listItem(paragraph("父项"), ordered(listItem(paragraph("子项一")), listItem(paragraph("子项二")))),
+    listItem(paragraph("父项"), ordered(listItem(paragraph("子项"))), paragraph("最后一段")),
+    // Markdown "- ## 标题" is parsed with a required empty paragraph before the heading.
+    listItem(paragraph(""), heading("标题")),
+  ];
+  for (const item of previous) {
+    const doc = schema.node("doc", null, [ordered(item, listItem(paragraph("")))]);
+    let empty = -1;
+    doc.descendants((node, pos) => {
+      if (node.type.name === "paragraph" && node.content.size === 0) empty = pos + 1;
+    });
+    assert.notEqual(empty, -1);
+    const state = EditorState.create({
+      schema, doc, selection: TextSelection.create(doc, empty),
+    });
+    const tr = structureKeyTransaction(state, "Backspace");
+    assert.ok(tr);
+    tr.doc.check();
+    const expected = item.lastChild.type.name === "ordered_list"
+      ? item.lastChild.lastChild.firstChild : item.lastChild;
+    assert.equal(tr.selection.$from.parent.textContent, expected.textContent);
+    assert.equal(tr.selection.$from.parentOffset, expected.content.size);
+    assert.equal(tr.doc.child(0).childCount, 1);
+  }
+});

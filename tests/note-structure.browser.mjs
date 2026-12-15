@@ -105,7 +105,7 @@ test("任务项换行和逐层退出时保持未勾选，连续退格可以逐�
   assert.equal(await h.flush(), original);
 });
 
-test("有子项的父任务可在开头或结尾换行再退格，原文和光标均恢复", async () => {
+test("有子项的父任务可在开头或结尾换行再退格，原文恢复且光标落到上一可见行", async () => {
   for (const offset of [0, 1]) {
     const original = await start(tasks, "B", offset);
     for (let i = 0; i < 3; i++) {
@@ -114,7 +114,8 @@ test("有子项的父任务可在开头或结尾换行再退格，原文和光�
     }
     await paint();
     assert.equal(await h.flush(), original);
-    await cursor(2, "B", offset);
+    if (offset === 0) await cursor(2, "B", 0);
+    else await cursor(3, "C", 1);
   }
   await start("- [x] 甲乙 **bold**\n  - child\n- [ ] later", "甲乙 bold", 1);
   await press("Enter");
@@ -175,7 +176,7 @@ test("列表中的标题和相邻标题不会吞掉列表内容，标题中段�
   await press("Enter");
   await press("Enter");
   await press("Backspace");
-  await cursor(1, "标题", 2, "H2");
+  await cursor(2, "子项", 2);
   await start(nested, "结尾", 0);
   await press("Enter");
   await press("Enter");
@@ -388,7 +389,7 @@ test("引用内标题连续退格只降一级，撤销逐步恢复，带列表�
   assert.equal(await h.flush(), "* 甲\n* 标题\n* 乙\n");
 });
 
-test("新空项在中间 Shift+Tab，不让后续同级错误挂到空项下，退格后原编号恢复", async () => {
+test("新空项在中间 Shift+Tab，不让后续同级错误挂到空项下，退格后编号恢复且光标回到上一可见项", async () => {
   const original = await start("1. 父\n   1. 甲\n   2. 乙\n2. 尾", "甲");
   await press("Enter");
   await press("Shift+Tab");
@@ -396,7 +397,7 @@ test("新空项在中间 Shift+Tab，不让后续同级错误挂到空项下，�
   assert.equal(await h.flush(), "1. 父\n   1. 甲\n   2. 乙\n2. <br />\n3. 尾\n");
   await press("Backspace");
   assert.equal(await h.flush(), original);
-  await cursor(1, "父", 1);
+  await cursor(2, "乙", 1);
 });
 
 test("标题之后的续段在中间回车不会把后半句移到引用之后，退格恢复原文和光标", async () => {
@@ -443,4 +444,35 @@ test("任务在引用里的有序与无序列表间移动，长按键序列撤�
     await page.keyboard.insertText("新");
     assert.match(await h.flush(), keys[0] === "Backspace" ? /新任务乙/ : /任务乙新/);
   }
+});
+
+test("多段有序列表末尾新空项退格：光标回到上一可见行末尾，原文恢复", async () => {
+  const original = await start(
+    "2. RECS周期\n\n   研究以下参数：\n\n   - 子项一\n   - 子项二\n\n   最后一段",
+    "最后一段",
+  );
+  await press("Enter");
+  assert.match(await h.flush(), /3\. <br \/>\n$/);
+  await cursor(1, "", 0);
+  await press("Backspace");
+  await cursor(1, "最后一段", 4);
+  assert.equal(await h.flush(), original);
+});
+
+test("前项以子列表结尾时，空列表项退格回到子列表最后一个可见项", async () => {
+  await h.mount("1. 父项\n   - 子项一\n   - 子项二\n2. ");
+  await page.locator(".kn-editor-rich:not([data-pending])").waitFor();
+  await page.evaluate(() => {
+    const pm = document.querySelector(".ProseMirror");
+    const line = [...pm.querySelectorAll("li p")].filter(el => el.textContent === "").at(-1);
+    if (!line) throw Error("Missing empty list paragraph");
+    pm.focus();
+    document.getSelection().collapse(line, 0);
+  });
+  await paint();
+  const original = await h.flush();
+  await press("Backspace");
+  await cursor(2, "子项二", 3);
+  assert.equal(await h.flush(), "1. 父项\n   * 子项一\n   * 子项二\n");
+  assert.match(original, /^1\. 父项\n   \* 子项一\n   \* 子项二\n2\. <br \/>\n$/);
 });

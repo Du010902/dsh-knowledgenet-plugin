@@ -174,10 +174,13 @@ export function structureKeyTransaction(state: EditorState, key: "Enter" | "Back
       return at(state.tr.delete(pos, start), pos + 2);
     }
     if (empty && item.childCount === 1 && previous?.firstChild) {
-      let caret = start - previous.nodeSize + 2 + previous.firstChild.content.size;
-      // Markdown "- ## Title" has a required empty paragraph before the heading.
-      const title = previous.maybeChild(1);
-      if (previous.firstChild.content.size === 0 && title?.type.name === "heading") caret += title.nodeSize;
+      // Return the caret to the last visible text block before the removed
+      // empty item, not to the first paragraph of a multi-block previous item.
+      // Nested lists and continuation paragraphs must not make it jump away.
+      let caret = start - 1;
+      state.doc.nodesBetween(start - previous.nodeSize, start, (node, pos) => {
+        if (node.isTextblock) caret = pos + 1 + node.content.size;
+      });
       return at(state.tr.delete(start, $from.after(-1)), caret);
     }
     if (empty && item.childCount === 1 && nested) return outdentEmpty(state, item);

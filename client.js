@@ -203941,9 +203941,10 @@ Expected function or array of functions, received type ${typeof value}.`);
 					return at(state.tr.delete(pos, start), pos + 2);
 				}
 				if (empty && item.childCount === 1 && previous?.firstChild) {
-					let caret = start - previous.nodeSize + 2 + previous.firstChild.content.size;
-					const title = previous.maybeChild(1);
-					if (previous.firstChild.content.size === 0 && title?.type.name === "heading") caret += title.nodeSize;
+					let caret = start - 1;
+					state.doc.nodesBetween(start - previous.nodeSize, start, (node, pos) => {
+						if (node.isTextblock) caret = pos + 1 + node.content.size;
+					});
 					return at(state.tr.delete(start, $from.after(-1)), caret);
 				}
 				if (empty && item.childCount === 1 && nested) return outdentEmpty(state, item);
